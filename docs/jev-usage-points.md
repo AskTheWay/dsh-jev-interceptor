@@ -59,11 +59,12 @@ From Jev's published limits (verified against docs.typesafe.ai, 2026-09):
 
 ## Alternatives and fallbacks
 
-The client speaks the plain `state + questions` wire shape, which is identical across:
+The client uses the `state + questions` wire shape across these services.
 
 - **TypeSafe direct** uses `POST /v1/systemone` and `jev-1.14.0`, with `TYPESAFE_API_KEY` as the default credential reference. [TypeSafe models](https://docs.typesafe.ai/models)
 - **OpenRouter** uses `POST /api/v1/systemone` and `typesafe/jev-1.14-20261014`, with `OPENROUTER_API_KEY` as the default credential reference. An explicitly configured legacy alpha endpoint still gets the legacy default model. [API reference](https://openrouter.ai/docs/api/api-reference/systemone/submit-a-system-one-request) · [Jev 1.14](https://openrouter.ai/typesafe/jev-1.14)
-- **Local candidates** include Laya via llama.cpp. Verify the response schema, bilingual behavior, latency, and thresholds before adopting it for a task. [llama.cpp server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md#post-v1systemone-typesafe-compatible-system-one-api) · [Laya model card](https://huggingface.co/convaiinnovations/laya-typed-decisions)
+- **Local services** include llama.cpp serving decision models such as Laya or Kev. The plugin connects on the DSH host's loopback interface and can discover candidate models from `/v1/models`. [llama.cpp server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md#post-v1systemone-typesafe-compatible-system-one-api) · [Laya model card](https://huggingface.co/convaiinnovations/laya-typed-decisions)
+- **Custom connections** support authenticated compatible services. Set the full endpoint, model ID, and credential reference.
 
 Set `provider`/`endpoint`/`model` accordingly; see the README for examples.
 
@@ -82,6 +83,8 @@ The panel, ping, decision client, and `/jev-status` share the effective connecti
 
 Calibration now replays decision and agreement records that match the model ID reported by the provider. The official pinned versions can show their existing samples before a connection test. Unversioned or rolling-alias records remain visible in the log. Use the panel or `/jev-calibrate --model <id>` to replay historical versions. Applying panel advice checks that the model and the original threshold still match the report.
 
+The November 28 follow-up checked OpenClaw's decision model integration and llama.cpp v1.1.0, released November 26. OpenClaw supports hosted and local models for the same decision tasks. This plugin adds an explicit loopback connection, model discovery, and a probe covering `choice`, `noul`, and `score`. A recent controlled study found major differences across tasks, making separate validation worthwhile before relying on a new model for enforcement. [OpenClaw decision models](https://docs.openclaw.ai/concepts/decision-models) · [llama.cpp v1.1.0](https://github.com/ggml-org/llama.cpp/releases/tag/v1.1.0) · [Controlled study](https://arxiv.org/abs/2611.15592)
+
 1. **Add bilingual holdout evaluation.** Attach question version, tool type, and language to the model-scoped replay. Split tuning and holdout by session or time. Measure false blocks, unnecessary asks, coverage, degradation, end-to-end p50/p95, and cost. Use paired Chinese and English tasks to compare short rules with rules that include positive and negative examples. Explicit examples lowered interruption rates on a synthetic policy dataset, which motivates a separate test on this plugin's own traffic. [Policy gate study](https://arxiv.org/abs/2611.02155) · [Paired evaluation](https://arxiv.org/abs/2610.02267)
-2. **Prototype read-only semantic improvements.** Start with reranking within a retrieval page or pointing out missing evidence in a Ralph report. Compare relevance, time to find evidence, and added latency, preserving the original result when evidence is weak.
+2. **Evaluate session search reranking.** `/jev-find --semantic` uses DSH's full-text index, reranks the first batch of workspace candidates, and returns evidence with a reusable session reference. Compare relevant results retained, time to find evidence, and added latency against keyword ordering. The same evidence-first approach could be applied to Ralph reports. [DSH session index](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/session-query/session-query-sqlite/README.md)
 3. **Log model recommendations in shadow first.** Compare a fixed route, a simple rule, and Jev on first-turn choices. Track task outcomes, total billed cost, latency, and cache hits. The paired evaluation found chance-level zero-shot routing, and MultiTurnRoute treats prefix reuse as part of routing cost. [Paired evaluation](https://arxiv.org/abs/2610.02267) · [MultiTurnRoute](https://arxiv.org/abs/2611.10848)

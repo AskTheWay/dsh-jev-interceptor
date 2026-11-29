@@ -152,6 +152,30 @@ describe('JevClient', () => {
 })
 
 describe('ping', () => {
+  it('checks each requested primitive without treating a partial response as a network error', async () => {
+    const { client } = await makeClient(async () => Response.json({
+      model: 'jev-1.14.0',
+      answers: {
+        ping: { type: 'noul', noul: 0.99 },
+        probe_choice: { type: 'choice', choice: 'ready', confidence: 0.8, probabilities: { ready: 0.9, waiting: 0.1 } },
+        probe_score: { type: 'score', score: 3, confidence: 0.9 },
+      },
+    }))
+    expect(await client.ping({ checkProtocol: true })).toMatchObject({
+      ok: true, error: 'protocol-incomplete', checks: { noul: true, choice: true, score: false },
+    })
+    expect(client.reportedModel()).toBe('jev-1.14.0')
+  })
+
+  it('requires both guard primitives in a full probe and preserves the legacy noul probe', async () => {
+    const { client } = await makeClient(async () => okBody('ping'))
+    expect(await client.ping({ checkProtocol: true })).toMatchObject({
+      ok: false, error: 'protocol-incomplete', checks: { noul: true, choice: false, score: false },
+    })
+    expect(client.reportedModel()).toBeUndefined()
+    expect(await client.ping()).toMatchObject({ ok: true })
+  })
+
   it('reports success with the provider model', async () => {
     const { client } = await makeClient(async () => okBody('ping'))
     const result = await client.ping()

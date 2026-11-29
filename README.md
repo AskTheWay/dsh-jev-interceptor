@@ -64,13 +64,15 @@ dsh plugin --profile <name> add dsh-jev-interceptor
   config:
     enabled: true
     mode: shadow            # watch mode first: records every decision, enforces nothing
-    provider: typesafe      # or 'openrouter' (works today, no waitlist) | 'custom'
+    provider: typesafe      # also accepts openrouter, local, or custom
 ```
 
 **No YAML needed.** Once installed, control everything from the chat box — commands persist to the profile and take effect on the next tool call, no reload:
 
 ```
 /jev-on                 # enable (starts in shadow mode — records, never acts)
+/jev-test               # test the connection and check all three question types
+/jev-find ECONNRESET    # find matching conversations and session references
 /jev-stats              # watch what it decides, with full probability distributions
 /jev-log 20 --json      # the last N decisions, one per line; --json/--csv export
 /jev-impact             # the bottom line: clicks saved, denials, cost, latency
@@ -105,7 +107,7 @@ Calibration uses samples from the current model and saves report snapshots for c
 ## Safety model (the part you should actually read)
 
 - **Never `allow`.** "No objection" is expressed as `next()`, so downstream listeners (external hooks, auto-review) keep their veto.
-- **Fail-closed everywhere.** No key / provider cooldown / timeout / parse mismatch / internal error → delegate to stock behavior. The approval service's `never` policy is enforced upstream of every listener, so this plugin structurally cannot relax it.
+- **Fail-closed everywhere.** Missing required credentials, cooldown, timeouts, malformed responses, and internal errors delegate to stock behavior. The approval service's `never` policy is enforced upstream of every listener.
 - **Evidence-gated auto-approval.** `allowed-once` requires captured argument evidence: only a call the guard escalated (fresh pending entry, matching session and tool) can be auto-approved. Hook asks and sandbox escalations carry no arguments and always go to the human.
 - **Injection-aware, both legs.** Leg 1: tool arguments enter the Jev `state` data field only and `instructions` are fixed strings; a suspected-injection answer *escalates* rather than suppresses. Leg 2 (v0.10): tool *results* are scanned on post-execute (heuristic pre-filter → Jev confirmation) and flagged directives land in a bounded per-agent mark window; the guard's sixth question (`from_untrusted`) then denies calls that execute a flagged instruction — something a per-call classifier structurally cannot see. A confident `user_requested` cross-check downgrades that deny to a human decision, so defense never blocks what the user actually asked for. (Jev's maker acknowledges adversarial inputs can sway classifiers — so denial here is an accelerator, never the last line of defense.)
 - **Bounded input.** Head+tail argument previews and trailing-message digests — Jev's own guidance is to filter in code and send only what a question needs.
@@ -115,7 +117,7 @@ Calibration uses samples from the current model and saves report snapshots for c
 - **Observable.** Every decision lands in `<dsh-home>/plugins/dsh-jev-interceptor/telemetry.jsonl` (honoring `$DSH_HOME`), with `callId` correlation and full-precision `scores` for calibration replays; the log rotates at 20 MB. `/jev-stats` aggregates per hook, `/jev-log` shows per-decision detail, and the Web panel charts it all.
 - **Calibratable, not guessed.** `/jev-calibrate` replays your shadow telemetry through the *same* decision matrix and suggests threshold moves (±0.05 steps, ≥30 samples for routine moves — ≥10 once a mis-approval danger signal appears, tighten-only; injection thresholds never relaxed, nothing auto-applied).
 
-All of this is enforced by **189 tests**, including adversarial-review regression cases (a concurrency leak that could hang the tool pipeline, cross-session callId collisions, evidence-free auto-approval).
+The offline suite covers connection changes, transport isolation, cross-session call ID collisions, and pre-approval evidence.
 
 ## Configure
 
@@ -154,12 +156,47 @@ The OpenRouter preset uses the [System One endpoint](https://openrouter.ai/docs/
 
 In the Jev panel, choose a provider, save the connection, and test it. A provider or origin change uses the new credential reference and clears any API key previously saved in the panel. Enter the corresponding key for the new connection if needed. A custom connection takes a full HTTP(S) endpoint, model ID, and credential reference. Configure session reference separately under `jev-session-reference`.
 
+### Local System One service
+
+Run a server with `/v1/systemone` on the DSH host. For example, serve Laya with llama.cpp. [llama.cpp server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md#post-v1systemone-typesafe-compatible-system-one-api) · [Laya GGUF](https://huggingface.co/ggml-org/Laya-GGUF)
+
+```sh
+llama-server -hf ggml-org/Laya-GGUF --alias laya --host 127.0.0.1 --port 8080
+```
+
+In Jev's Settings, select the local service and discover models, or enter an ID by hand. Save the connection, then test it in the panel or run `/jev-test`. One synthetic request checks `choice`, `noul`, and `score`. Guard and pre-approval use the first two primitives. Session retention and image scoring use `score`. Use shadow mode to evaluate decision quality on your workload.
+
+For direct profile configuration:
+
+```yaml
+- id: jev-interceptor
+  config:
+    enabled: true
+    mode: shadow
+    provider: local
+    endpoint: http://127.0.0.1:8080/v1/systemone  # the default endpoint
+    model: laya
+```
+
+Local mode connects directly to the DSH host's loopback interface, needs no API key and runs independently of the cloud cost limit. With containerized DSH, loopback means the container's network namespace. For servers that require authentication, use a custom connection and configure its credential. Use a distinct serving alias for each model or weights version to keep their telemetry identifiable. If the log shows timeouts on slower hardware, set `timeoutMs` in the profile based on the observed decision latency.
+
+### Find prior fixes and cite their sessions
+
+```text
+/jev-find ECONNRESET
+/jev-find --semantic ECONNRESET :: Find the verified proxy fix
+```
+
+`/jev-find` searches other sessions with the current working directory through DSH's full-text index. The error code finds the matches, and the optional intent reranks that same batch. Results show an excerpt, its event number, and the original keyword rank for reranked items. Paste a `dsh-session:…` reference into the composer to cite a result. [DSH session search index](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/session-query/session-query-sqlite/README.md)
+
+Keyword search stays in DSH. With `--semantic`, the configured decision provider receives the intent and bounded titles and excerpts for up to 12 candidates. Timeouts, provider failures, or near-tied scores preserve keyword order. Reranking latency and spend appear in Jev's stats and decision log.
+
 ## Development
 
 ```sh
 npm install --legacy-peer-deps   # devDeps pin a current dsh API generation
 npm run typecheck                # src + tests, against real @deepseek-ai types
-npm test                         # vitest, 189 tests, no network
+npm test                         # vitest, including loopback integration tests
 npm run build                    # tsc -> lib/
 node scripts/smoke.mjs           # one real decision against a live provider
 ```

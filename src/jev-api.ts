@@ -8,7 +8,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { THRESHOLD_KEYS, type CalibrationReport, type ShadowReadiness } from './calibrate.js'
 import type { ImpactSummary } from './impact.js'
-import type { PingResult } from './jev.js'
+import type { PingOptions, PingResult } from './jev.js'
+import { discoverLocalModels } from './local-service.js'
 import type { KeySource } from './provider.js'
 import { clampLogLimit, LOG_PANEL_N, type TelemetryEntry } from './telemetry.js'
 
@@ -21,8 +22,9 @@ export interface JevPanelStatus {
   model: string
   activeModel: string | null
   endpointOrigin: string | null
+  localEndpoint?: string
   connectionError?: string
-  keyReference: string
+  keyReference: string | null
   keyError?: string
   keyConfigured: boolean
   keySource: KeySource
@@ -62,11 +64,8 @@ export function registerJevApi(
     getCalibration: (model?: string) => Promise<CalibrationReport>
     /** 效果归因（净收益/成本/延迟汇总，纯读）。 */
     getImpact: () => Promise<ImpactSummary>
-    /**
-     * 连接测试（发一次最小真实请求；约一次最小决策的成本）。
-     * @param apiKeyOverride - 面板传来的未保存草稿 key；缺省测已配置的 key。
-     */
-    testConnection: (apiKeyOverride?: string, signal?: AbortSignal) => Promise<PingResult>
+    /** Send one synthetic probe, with an optional full protocol check. */
+    testConnection: (options: PingOptions) => Promise<PingResult>
     /** 决策明细（/log 路由用；detail 只含枚举与数值 token，无敏感数据）。 */
     getLog: (limit: number) => Promise<TelemetryEntry[]>
     /** 影子→执行的就绪度评估（面板 hero 的升级提示灯）。 */
@@ -116,15 +115,33 @@ export function registerJevApi(
     methods: ['POST'],
     requestBody: 'buffered',
     fetch: async (request: Request) => {
-      // 可选 body {apiKey}：测未保存的草稿 key（不落盘）；无 body 测已配置的。
       let override: string | undefined
+      let checkProtocol = false
       try {
-        const body = JSON.parse(await request.text()) as { apiKey?: unknown }
+        const body = JSON.parse(await request.text()) as { apiKey?: unknown; checkProtocol?: unknown }
         if (typeof body.apiKey === 'string' && body.apiKey.length >= 10) override = body.apiKey
+        checkProtocol = body.checkProtocol === true
       } catch {
-        // 无 body 或非 JSON：测已配置的 key。
+        // Existing callers may omit the body to test the saved configuration.
       }
-      return json(await deps.testConnection(override, request.signal))
+      return json(await deps.testConnection({ apiKeyOverride: override, checkProtocol, signal: request.signal }))
+    },
+  })
+
+  connection.fetch.register({
+    path: `${BASE}/local-models`,
+    methods: ['POST'],
+    requestBody: 'buffered',
+    fetch: async (request: Request) => {
+      let body: { endpoint?: unknown } | null
+      try { body = JSON.parse(await request.text()) as typeof body } catch {
+        return json({ error: 'invalid-endpoint' }, 400)
+      }
+      if (body === null || typeof body !== 'object' || Array.isArray(body)
+        || (body.endpoint !== undefined && typeof body.endpoint !== 'string')) {
+        return json({ error: 'invalid-endpoint' }, 400)
+      }
+      return json(await discoverLocalModels(body.endpoint, request.signal))
     },
   })
 

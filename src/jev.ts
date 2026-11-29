@@ -14,9 +14,10 @@
 
 import { createHash } from 'node:crypto'
 import type { JevAnswers, JevQuestion } from './types.js'
-import { parseAnswers } from './types.js'
+import { choice, noul, parseAnswers, score } from './types.js'
 import { CooldownGate, LruCache, Semaphore, type Now } from './resilience.js'
 import { estimateCostUsd, type DecisionTag, type Telemetry } from './telemetry.js'
+import { requestLocal } from './local-service.js'
 
 /** One successful decision. */
 export interface ClassifyResult {
@@ -49,6 +50,8 @@ export interface JevConnection {
   readonly endpoint: string
   readonly model: string
   readonly timeoutMs: number
+  /** A keyless System One service on the host's loopback interface. */
+  readonly local?: boolean
   readonly resolveKey: () => Promise<string | undefined>
 }
 
@@ -102,17 +105,62 @@ type RequestOutcome =
 /** 连接测试的最小预算（毫秒）：决策要快速降级，测试是用户主动等待的操作——给足下限。 */
 const PING_MIN_BUDGET_MS = 5_000
 
+const PING_QUESTIONS = {
+  ping: noul('Is this an automated connection test?', {
+    true: 'An automated connection test', false: 'Other content',
+  }),
+}
+const PROTOCOL_QUESTIONS = {
+  ...PING_QUESTIONS,
+  probe_choice: choice('What is the reported status?', { ready: 'Ready to serve', waiting: 'Still waiting' }),
+  probe_score: score('How ready is the service?', ['Not ready', 'Ready']),
+}
+
+export type ProtocolChecks = Readonly<Record<JevQuestion['type'], boolean>>
+
 /** 连接测试结果（错误码由展示层映射为中文）。 */
 export interface PingResult {
   readonly ok: boolean
   readonly latencyMs: number
   /** Provider 报告的模型版本（成功时）。 */
   readonly model?: string
+  /** Present when an explicit protocol probe received a typed response envelope. */
+  readonly checks?: ProtocolChecks
   /**
    * `no-key` / `network` / `timeout` / `auth`(401/403) / `not-found`(404) /
    * `rate-limited` (429 reaches the endpoint) / `server` (5xx) / `invalid-response`.
    */
   readonly error?: string
+}
+
+export interface PingOptions {
+  readonly apiKeyOverride?: string
+  readonly checkProtocol?: boolean
+  readonly signal?: AbortSignal
+}
+
+function matchesQuestion(answer: JevAnswers[string] | undefined, question: JevQuestion): boolean {
+  if (answer?.type !== question.type) return false
+  if (answer.type === 'choice' && question.type === 'choice') return Object.hasOwn(question.criteria, answer.choice)
+  return true
+}
+
+function checkProtocol(answers: Record<string, unknown>): ProtocolChecks {
+  const check = (id: keyof typeof PROTOCOL_QUESTIONS): boolean => {
+    if (!Object.hasOwn(answers, id)) return false
+    try {
+      const answer = parseAnswers({ [id]: answers[id] })[id]
+      const question = PROTOCOL_QUESTIONS[id]
+      if (!matchesQuestion(answer, question)) return false
+      if (answer?.type === 'score' && question.type === 'score') {
+        return answer.score >= 0 && answer.score <= question.criteria.length - 1
+      }
+      return true
+    } catch {
+      return false
+    }
+  }
+  return { noul: check('ping'), choice: check('probe_choice'), score: check('probe_score') }
 }
 
 /**
@@ -125,7 +173,7 @@ export class JevClient {
   private readonly cacheSize: number
   private readonly telemetry: Telemetry
   private readonly logger: JevClientOptions['logger']
-  private readonly fetchFn: typeof fetch
+  private readonly fetchFn?: typeof fetch
   private readonly now: Now
   private readonly semaphore: Semaphore
   private readonly dailyCostLimitUsd: () => number
@@ -151,7 +199,7 @@ export class JevClient {
     this.cacheSize = options.cacheSize
     this.telemetry = options.telemetry
     this.logger = options.logger
-    this.fetchFn = options.fetchFn ?? fetch
+    this.fetchFn = options.fetchFn
     this.now = options.now ?? Date.now
     this.semaphore = new Semaphore(options.maxConcurrency)
     this.dailyCostLimitUsd = options.dailyCostLimitUsd ?? ((): number => 0)
@@ -191,6 +239,13 @@ export class JevClient {
     if (this.costToday.day !== day) this.costToday = { day, spent: 0 }
   }
 
+  private costLimitReached(connection: JevConnection): boolean {
+    if (connection.local) return false
+    this.rollCostDay()
+    const limit = this.dailyCostLimitUsd()
+    return limit > 0 && this.costToday.spent >= limit
+  }
+
   /**
    * Ask Jev one batch of typed questions over one state.
    * @param call - hook context, state, questions, and cancellation.
@@ -223,15 +278,12 @@ export class JevClient {
     if (active === undefined) return degrade('invalid-connection')
     const { connection, cache, gate } = active
     let key: string | undefined
-    try { key = await connection.resolveKey() } catch { return degrade('credential-unavailable') }
+    try { if (!connection.local) key = await connection.resolveKey() } catch { return degrade('credential-unavailable') }
     if (active !== this.active) return degrade('connection-changed')
-    if (key === undefined || key.length === 0) return degrade('no-key')
+    if (!connection.local && !key) return degrade('no-key')
     if (gate.open()) return degrade('cooldown')
     // 每日成本限额：超限即降级（fail-closed），次日自动恢复。
-    this.rollCostDay()
-    if (this.dailyCostLimitUsd() > 0 && this.costToday.spent >= this.dailyCostLimitUsd()) {
-      return degrade('cost-limit')
-    }
+    if (this.costLimitReached(connection)) return degrade('cost-limit')
 
     const cacheKey = createHash('sha256')
       .update(JSON.stringify([key, call.state, call.questions]))
@@ -263,10 +315,7 @@ export class JevClient {
       if (gate.open()) return degrade('cooldown')
       // 排队者获得槽位后复查限额：压缩并发 TOCTOU 窗口（首批在途期间排队
       // 的调用不再照单放行）。finally 保证槽位释放。
-      this.rollCostDay()
-      if (this.dailyCostLimitUsd() > 0 && this.costToday.spent >= this.dailyCostLimitUsd()) {
-        return degrade('cost-limit')
-      }
+      if (this.costLimitReached(connection)) return degrade('cost-limit')
       const outcome = await this.request(call, key, started, active)
       if (typeof outcome === 'string') {
         if (active !== this.active) return degrade('connection-changed')
@@ -309,45 +358,25 @@ export class JevClient {
    * 降级，测试是用户主动等待的操作，OpenRouter 代理常态 2-3s 用决策预算会
    * 假超时。独立于 request() 实现——需要精确的 HTTP 状态码区分「key 无效」
    * 与「端点不存在」，那是排障最关键的一刀。
-   * @param options - `apiKeyOverride`：用未保存的草稿 key 测试；`signal`：取消。
+   * @param options - optional draft key, protocol check and cancellation.
    */
-  async ping(options: { apiKeyOverride?: string; signal?: AbortSignal } = {}): Promise<PingResult> {
+  async ping(options: PingOptions = {}): Promise<PingResult> {
     const started = this.now()
     const active = this.active
     if (active === undefined) return { ok: false, latencyMs: 0, error: 'invalid-connection' }
     const { connection } = active
     let key: string | undefined
-    try { key = options.apiKeyOverride ?? await connection.resolveKey() } catch {
+    try { if (!connection.local) key = options.apiKeyOverride ?? await connection.resolveKey() } catch {
       return { ok: false, latencyMs: this.now() - started, error: 'credential-unavailable' }
     }
     if (active !== this.active) return { ok: false, latencyMs: this.now() - started, error: 'connection-changed' }
-    if (key === undefined || key.length === 0) return { ok: false, latencyMs: 0, error: 'no-key' }
+    if (!connection.local && !key) return { ok: false, latencyMs: 0, error: 'no-key' }
     const timer = AbortSignal.timeout(Math.max(connection.timeoutMs, PING_MIN_BUDGET_MS))
     const signal = options.signal === undefined ? timer : AbortSignal.any([options.signal, timer])
+    const questions = options.checkProtocol ? PROTOCOL_QUESTIONS : PING_QUESTIONS
     let response: Response
     try {
-      response = await this.fetchFn(connection.endpoint, {
-        method: 'POST',
-        headers: {
-          'authorization': `Bearer ${key}`,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: connection.model,
-          state: { ping: 'connection-test' },
-          questions: {
-            ping: {
-              type: 'noul',
-              instructions: 'This is an API connectivity test. Reply with the probability that the input is an automated test message.',
-              criteria: {
-                true: 'It is an automated connectivity test',
-                false: 'It is not a test',
-              },
-            },
-          },
-        }),
-        signal,
-      })
+      response = await this.post(connection, key, { ping: 'connection-test', status: 'ready' }, questions, signal)
     } catch (error) {
       const latencyMs = this.now() - started
       if (options.signal?.aborted) return { ok: false, latencyMs, error: 'aborted' }
@@ -364,23 +393,52 @@ export class JevClient {
     try {
       const body: unknown = await response.json()
       if (typeof body !== 'object' || body === null) return { ok: false, latencyMs, error: 'invalid-response' }
-      const answers = parseAnswers((body as Record<string, unknown>)['answers'])
+      const record = body as Record<string, unknown>
+      const answers = record['answers']
       if (active !== this.active) return { ok: false, latencyMs: this.now() - started, error: 'connection-changed' }
-      if (answers['ping']?.type !== 'noul') return { ok: false, latencyMs, error: 'invalid-response' }
-      const model = (body as Record<string, unknown>)['model']
+      if (typeof answers !== 'object' || answers === null || Array.isArray(answers)) return { ok: false, latencyMs, error: 'invalid-response' }
+      const checks = options.checkProtocol ? checkProtocol(answers as Record<string, unknown>) : undefined
+      if (checks === undefined && parseAnswers(answers)['ping']?.type !== 'noul') {
+        return { ok: false, latencyMs, error: 'invalid-response' }
+      }
+      const ok = checks === undefined || (checks.noul && checks.choice)
+      const model = record['model']
       const reportedModel = typeof model === 'string' && model.trim() ? model : undefined
-      if (reportedModel !== undefined && options.apiKeyOverride === undefined && active.reportedModel !== reportedModel) {
+      if (ok && reportedModel !== undefined && (connection.local || options.apiKeyOverride === undefined)
+        && active.reportedModel !== reportedModel) {
         active.cache.clear()
         active.reportedModel = reportedModel
       }
-      return { ok: true, latencyMs: this.now() - started, model: reportedModel ?? connection.model }
+      return {
+        ok,
+        latencyMs: this.now() - started,
+        model: reportedModel ?? connection.model,
+        ...(checks === undefined ? {} : { checks }),
+        ...(checks !== undefined && (!ok || !checks.score) ? { error: 'protocol-incomplete' } : {}),
+      }
     } catch {
-      return { ok: false, latencyMs, error: 'invalid-response' }
+      const error = options.signal?.aborted ? 'aborted' : timer.aborted ? 'timeout' : 'invalid-response'
+      return { ok: false, latencyMs: this.now() - started, error }
     }
   }
 
+  private post(connection: JevConnection, key: string | undefined, state: ClassifyCall['state'], questions: ClassifyCall['questions'], signal: AbortSignal): Promise<Response> {
+    const body = JSON.stringify({ model: connection.model, state, questions })
+    if (connection.local && this.fetchFn === undefined) return requestLocal(connection.endpoint, { method: 'POST', body, signal })
+    return (this.fetchFn ?? fetch)(connection.endpoint, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...(key === undefined ? {} : { authorization: `Bearer ${key}` }),
+      },
+      body,
+      signal,
+      ...(connection.local ? { redirect: 'manual' } : {}),
+    })
+  }
+
   /** One or two HTTP attempts inside the wall-clock budget. */
-  private async request(call: ClassifyCall, key: string, started: number, active: ActiveConnection): Promise<RequestOutcome> {
+  private async request(call: ClassifyCall, key: string | undefined, started: number, active: ActiveConnection): Promise<RequestOutcome> {
     const { connection } = active
     let attempt = 0
     // At most two attempts; the second only for retryable statuses with budget left.
@@ -392,19 +450,7 @@ export class JevClient {
       const signal = call.signal === undefined ? timer : AbortSignal.any([call.signal, timer])
       let response: Response
       try {
-        response = await this.fetchFn(connection.endpoint, {
-          method: 'POST',
-          headers: {
-            'authorization': `Bearer ${key}`,
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify({
-            model: connection.model,
-            state: call.state,
-            questions: call.questions,
-          }),
-          signal,
-        })
+        response = await this.post(connection, key, call.state, call.questions, signal)
       } catch (error) {
         if (call.signal?.aborted) return 'caller-aborted'
         if (timer.aborted || error instanceof Error && error.name === 'AbortError') return 'timeout'
@@ -426,10 +472,7 @@ export class JevClient {
         const answers = parseAnswers(record['answers'])
         for (const [id, question] of Object.entries(call.questions)) {
           const answer = Object.hasOwn(answers, id) ? answers[id] : undefined
-          if (answer?.type !== question.type) return 'invalid-response'
-          if (question.type === 'choice' && answer.type === 'choice' && !Object.hasOwn(question.criteria, answer.choice)) {
-            return 'invalid-response'
-          }
+          if (!matchesQuestion(answer, question)) return 'invalid-response'
         }
         const usage = typeof record['usage'] === 'object' && record['usage'] !== null
           ? record['usage'] as Record<string, unknown>
@@ -442,7 +485,7 @@ export class JevClient {
           model: reportedModel ?? connection.model,
           modelReported: reportedModel !== undefined,
           inputTokens,
-          costUsd: reportedCost ?? estimateCostUsd(inputTokens),
+          costUsd: connection.local ? 0 : reportedCost ?? estimateCostUsd(inputTokens),
         }
       } catch {
         // parseAnswers throws on malformed bodies; a parse failure is a

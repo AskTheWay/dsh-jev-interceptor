@@ -64,13 +64,15 @@ dsh plugin --profile <name> add dsh-jev-interceptor
   config:
     enabled: true
     mode: shadow            # 先观察模式：记录每个决策，不执行任何干预
-    provider: typesafe      # 或 'openrouter'（今天就能用，无需候补）| 'custom'
+    provider: typesafe      # 也可选 openrouter、local 或 custom
 ```
 
 **无需改 YAML。** 装好后在聊天框里控制一切——命令持久化到 profile、下一个工具调用即生效、无需重启：
 
 ```
 /jev-on                 # 启用（默认 shadow 模式——只记录，不执行）
+/jev-test               # 测试连接，并检查三种判断类型
+/jev-find ECONNRESET    # 查当前工作区的历史会话和引用
 /jev-stats              # 看它怎么判，含完整概率分布
 /jev-log 20 --json      # 最近 N 条决策明细；--json/--csv 导出原始数据
 /jev-impact             # 底线数字：省掉的点击、拦截、成本与延迟
@@ -105,7 +107,7 @@ dsh plugin --profile <name> add dsh-jev-interceptor
 ## 安全模型（真正值得细读的部分）
 
 - **永不返回 `allow`。** "无异议"用 `next()` 表达，链上后续 listener（外部 hook、auto-review）的否决权完好无损。
-- **处处 fail-closed。** 无 key / provider 冷却 / 超时 / 解析不匹配 / 内部错误 → 委托回原生行为。审批服务的 `never` 策略在任何 listener 之前执行，本插件在结构上就无法放宽它。
+- **处处 fail-closed。** 缺少必需凭据、服务冷却、超时、响应格式异常或内部错误都会交回原生流程。审批服务的 `never` 策略在任何 listener 之前执行。
 - **证据门控的自动批准。** `allowed-once` 必须有参数证据：只有 guard 升级过的调用（新鲜条目、会话与工具都匹配）才可能被自动批；hook 请求与沙箱提级不携带参数，一律转人工。
 - **注入感知（两腿联防）。** 第一腿：工具参数只进 Jev `state` 数据字段、`instructions` 是固定文案；疑似注入的答案触发*升级*而非压制。第二腿（v0.10）：工具*结果*在 post-execute 被扫描（启发式预筛 → Jev 确认），确认的注入指令进入有界 per-agent 标记窗口；守门人第 6 问（`from_untrusted`）据此拒绝执行被标记指令的调用——这是逐调用分类器结构性看不见的。高置信 `user_requested` 交叉证据会把该拒绝降为人工裁决：防御永不挡住用户真正要求的事。（Jev 官方承认可被对抗内容影响——所以本插件的拦截是加速器，永远不是最后防线。）
 - **输入限界。** 参数头尾预览 + 尾部消息摘要——Jev 官方指引就是"代码先过滤，只发问题需要的字段"。
@@ -115,7 +117,7 @@ dsh plugin --profile <name> add dsh-jev-interceptor
 - **可观测。** 每个决策落入 `<dsh-home>/plugins/dsh-jev-interceptor/telemetry.jsonl`（遵循 `$DSH_HOME`），带 `callId` 关联与供校准重放的全精度 `scores` 数值；日志超 20MB 自动轮转。`/jev-stats` 按挂点汇总、`/jev-log` 看单条明细、Web 面板全部图表化。
 - **校准而非拍脑袋。** `/jev-calibrate` 把影子遥测喂给*同一个*决策矩阵做反事实重放，输出阈值调整建议（±0.05 步长、常规建议 ≥30 样本——出现误批危险信号时 ≥10 条即建议收紧，仅收紧方向；注入阈值永不放松、绝不自动应用）。
 
-以上全部由 **189 个测试**锁定，包括对抗评审的回归用例（曾可能挂死工具管线的并发泄漏、跨会话 callId 碰撞、无证据自动批准）。
+离线测试覆盖连接切换、请求隔离、跨会话 callId 冲突及预批准证据等回归场景。
 
 ## 配置
 
@@ -154,12 +156,47 @@ OpenRouter 预设通过 [System One 接口](https://openrouter.ai/docs/api/api-r
 
 在 Jev 面板的「设置」选择服务，保存连接，再点「测试连接」。切换服务或地址后，插件会使用新连接的凭据引用。面板保存的旧 Key 会清除，可在新连接下输入对应的 Key。自定义服务需要填写完整的 HTTP(S) 端点、模型 ID 和凭据引用。会话引用模块在 `jev-session-reference` 行单独配置。
 
+### 本机 System One 服务
+
+在运行 DSH 的机器上启动支持 `/v1/systemone` 的推理服务。例如，用 llama.cpp 运行 Laya。 [llama.cpp 服务文档](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md#post-v1systemone-typesafe-compatible-system-one-api) · [Laya GGUF](https://huggingface.co/ggml-org/Laya-GGUF)
+
+```sh
+llama-server -hf ggml-org/Laya-GGUF --alias laya --host 127.0.0.1 --port 8080
+```
+
+打开「设置 → 本机服务」，点「发现模型」后选择模型，也可以手动填入模型 ID。保存连接后点「测试连接」，或在聊天中运行 `/jev-test`。测试会用一条示例请求检查单选、是非概率和分级评分。前两种用于守门与预批准，分级评分用于会话保留和图像评分。模型表现可在观察模式下评估。
+
+也可以直接在 DSH 配置中指定连接。
+
+```yaml
+- id: jev-interceptor
+  config:
+    enabled: true
+    mode: shadow
+    provider: local
+    endpoint: http://127.0.0.1:8080/v1/systemone  # 省略时使用此地址
+    model: laya
+```
+
+本机模式通过 DSH 宿主的回环地址直连服务，无需 API Key，独立于云端费用限额。使用容器部署 DSH 时，回环地址指向容器的网络环境。需要认证的服务可在「自定义」里配置凭据。为不同模型或权重版本指定不同的服务别名，便于区分遥测。如果较慢的设备在日志中出现超时，可以根据实测判断耗时在配置中调整 `timeoutMs`。
+
+### 从历史会话找回可复用的修复
+
+```text
+/jev-find ECONNRESET
+/jev-find --semantic ECONNRESET :: 找到改完代理并验证连接通过的那次修复
+```
+
+`/jev-find` 使用 DSH 的会话全文索引，只查当前工作目录的其他会话。第一条按错误码找候选。第二条在同一批命中里按本次意图排序，结果会显示命中片段、事件编号及关键词原排名。复制 `dsh-session:…` 到消息输入框就能引用对应会话。[DSH 会话索引](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/session-query/session-query-sqlite/README.md)
+
+普通检索在 DSH 内完成。主动加 `--semantic` 时，插件会把找什么、最多 12 个候选的短标题和片段发给当前配置的决策服务。服务受限、超时或评分接近时，结果仍按关键词排序展示。重排的耗时和费用可在 Jev 的统计或决策记录中查看。
+
 ## 开发
 
 ```sh
 npm install --legacy-peer-deps   # devDeps 钉在当前一代 dsh API
 npm run typecheck                # src + tests，对真实 @deepseek-ai 类型
-npm test                         # vitest，189 个测试，无需网络
+npm test                         # vitest，含本机回环集成测试
 npm run build                    # tsc -> lib/
 node scripts/smoke.mjs           # 对真实 provider 跑一次决策
 ```

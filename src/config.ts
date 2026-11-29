@@ -7,8 +7,10 @@
 
 import z from '@deepseek-ai/schemastery'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
+import { resolveLocalEndpoint } from './local-endpoint.js'
 
-export type JevProvider = 'typesafe' | 'openrouter' | 'custom'
+export const JEV_PROVIDERS = ['typesafe', 'openrouter', 'local', 'custom'] as const
+export type JevProvider = typeof JEV_PROVIDERS[number]
 
 /**
  * Complete plugin configuration, validated by the same-named schema.
@@ -23,11 +25,11 @@ export interface Config {
   enabled?: boolean
   /** `shadow` (default) records would-be decisions only; `enforce` acts on them. */
   mode?: 'shadow' | 'enforce'
-  /** Which Jev entry point to call: typesafe (官方) / openrouter / custom. */
+  /** Hosted service, keyless loopback service, or custom authenticated endpoint. */
   provider?: JevProvider
   /** 自定义 endpoint URL（provider 为 custom 时必填）. */
   endpoint?: string
-  /** 模型 ID（默认跟随 provider）. */
+  /** 模型 ID（本机与自定义连接需明确指定）. */
   model?: string
   /** Credential reference (default follows the provider). */
   apiKeyEnv?: string
@@ -183,7 +185,7 @@ export const DEFAULTS = {
 export const Config = z.object({
   enabled: z.boolean().default(DEFAULTS.enabled).volatile(),
   mode: z.union(['shadow', 'enforce']).default(DEFAULTS.mode).volatile(),
-  provider: z.union(['typesafe', 'openrouter', 'custom']).default(DEFAULTS.provider).volatile(),
+  provider: z.union([...JEV_PROVIDERS]).default(DEFAULTS.provider).volatile(),
   endpoint: z.string().volatile(),
   model: z.string().volatile(),
   apiKeyEnv: z.string().role('credential-ref').volatile(),
@@ -325,7 +327,7 @@ export function resolveSettings(input: Config | ProfileConfig): ResolvedSettings
     stagnationConfidenceMin: config.stagnationConfidenceMin ?? DEFAULTS.stagnationConfidenceMin,
     stagnationCooldownMs: config.stagnationCooldownMs ?? DEFAULTS.stagnationCooldownMs,
     stagnationArgsPreviewChars: config.stagnationArgsPreviewChars ?? DEFAULTS.stagnationArgsPreviewChars,
-    apiKeyEnv: resolveCredentialName(config),
+    apiKeyEnv: config.provider === 'local' ? '' : resolveCredentialName(config),
   }
 }
 
@@ -357,11 +359,17 @@ export function resolveCredentialName(config: ConnectionConfig): string {
  * Resolve the effective endpoint and model for the configured provider.
  * @param config - validated plugin configuration.
  * @returns the endpoint URL and model id.
- * @throws when `custom` is selected without an explicit endpoint and model.
+ * @throws when the endpoint or required model is missing or invalid.
  */
 export function resolveEndpoint(input: ConnectionConfig | ProfileConfig): { endpoint: string; model: string } {
   const config = readProfileConfig(input)
   const provider = config.provider ?? DEFAULTS.provider
+  if (provider === 'local') {
+    const endpoint = resolveLocalEndpoint(config.endpoint).href
+    const model = config.model?.trim()
+    if (!model) throw new Error('请选择或填写本机服务的模型 ID。')
+    return { endpoint, model }
+  }
   const endpoint = config.endpoint?.trim() || (provider === 'custom' ? '' : provider === 'openrouter' ? OPENROUTER_ENDPOINT : TYPESAFE_ENDPOINT)
   const routerModel = endpoint.replace(/\/$/, '') === OPENROUTER_LEGACY_ENDPOINT ? '~typesafe/jev-latest' : OPENROUTER_MODEL
   const model = config.model?.trim() || (provider === 'custom' ? '' : provider === 'openrouter' ? routerModel : TYPESAFE_MODEL)

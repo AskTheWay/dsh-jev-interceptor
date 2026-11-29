@@ -41,14 +41,17 @@ const jevOnDefinitionId: CommandDefinitionIdBrand = 'dsh-jev-interceptor:jev-on'
 const jevOffDefinitionId: CommandDefinitionIdBrand = 'dsh-jev-interceptor:jev-off' as CommandDefinitionIdBrand
 const jevModeDefinitionId: CommandDefinitionIdBrand = 'dsh-jev-interceptor:jev-mode' as CommandDefinitionIdBrand
 const jevStatusDefinitionId: CommandDefinitionIdBrand = 'dsh-jev-interceptor:jev-status' as CommandDefinitionIdBrand
+const jevTestDefinitionId: CommandDefinitionIdBrand = 'dsh-jev-interceptor:jev-test' as CommandDefinitionIdBrand
 const jevKeyDefinitionId: CommandDefinitionIdBrand = 'dsh-jev-interceptor:jev-key' as CommandDefinitionIdBrand
 const jevCalibrateDefinitionId: CommandDefinitionIdBrand = 'dsh-jev-interceptor:jev-calibrate' as CommandDefinitionIdBrand
 const jevLogDefinitionId: CommandDefinitionIdBrand = 'dsh-jev-interceptor:jev-log' as CommandDefinitionIdBrand
+const jevFindDefinitionId: CommandDefinitionIdBrand = 'dsh-jev-interceptor:jev-find' as CommandDefinitionIdBrand
 const jevImpactDefinitionId: CommandDefinitionIdBrand = 'dsh-jev-interceptor:jev-impact' as CommandDefinitionIdBrand
 const jevAllowlistDefinitionId: CommandDefinitionIdBrand = 'dsh-jev-interceptor:jev-allowlist' as CommandDefinitionIdBrand
 import type {} from '@deepseek-ai/dsh-user-approval/types'
 import {
   Config,
+  JEV_PROVIDERS,
   OPENROUTER_ENDPOINT,
   TYPESAFE_ENDPOINT,
   SETTINGS_NS,
@@ -60,16 +63,19 @@ import {
   type LiveSettings,
   type ResolvedSettings,
 } from './config.js'
-import { JevClient } from './jev.js'
+import { JevClient, type PingOptions } from './jev.js'
+import { pingText, PROTOCOL_LABELS } from './connection-diagnostics.js'
+import { resolveLocalEndpoint } from './local-endpoint.js'
 import { Telemetry } from './telemetry.js'
 import { createGuardListener, PendingAsks } from './guard.js'
 import { createPreapproveListener } from './preapprove.js'
 import { ApprovalTrace, createApprovalLoopListener } from './approval-loop.js'
 import { createImageOffloadListener } from './image-offload.js'
 import { createStagnationListener, StagnationTracker, type StagnationThresholds } from './stagnation.js'
+import { findSessions } from './session-search.js'
 import { createUntrustedScanListener, UntrustedMarks } from './untrusted.js'
 import { registerJevApi, type ConfigUpdateResult, type JevPanelStatus } from './jev-api.js'
-import { providerConnection, providerCredential, type KeySource, type ProviderConnection } from './provider.js'
+import { providerConnection, providerCredential, toJevConnection, type KeySource, type ProviderConnection } from './provider.js'
 import {
   approvalBucketsOf,
   assessReadiness,
@@ -270,7 +276,7 @@ export function apply(ctx: Context, profileConfig: Config | ReturnType<typeof Co
     connectionError = undefined
     const timeoutMs = resolveSettings(cfg).timeoutMs
     route = next
-    jev.setConnection({ ...next, timeoutMs, resolveKey: async () => (await providerCredential(ctx, next)).key })
+    jev.setConnection(toJevConnection(ctx, next, timeoutMs))
   }
   syncConnection()
 
@@ -345,15 +351,24 @@ export function apply(ctx: Context, profileConfig: Config | ReturnType<typeof Co
       keySource = current?.apiKey === undefined ? 'none' : 'config'
       keyError = undefined
     }
+    const local = currentConfig.provider === 'local'
+    let localEndpoint: string | undefined
+    if (local) {
+      keySource = 'not-required'
+      try { localEndpoint = resolveLocalEndpoint(currentConfig.endpoint).href } catch {
+        // Keep an invalid address out of the payload, while preserving the configuration error.
+      }
+    }
     return {
       ...liveOf(currentConfig),
       provider: currentConfig.provider ?? 'typesafe',
       model: current?.model ?? currentConfig.model ?? '',
       activeModel: activeCalibrationModel(),
       endpointOrigin: current?.origin ?? null,
+      ...(localEndpoint === undefined ? {} : { localEndpoint }),
       connectionError,
-      keyConfigured: keySource !== 'none',
-      keyReference: resolveCredentialName(currentConfig),
+      keyConfigured: keySource !== 'none' && keySource !== 'not-required',
+      keyReference: local ? null : resolveCredentialName(currentConfig),
       keySource,
       keyError,
       persistPath: settingsPersistPath(),
@@ -383,7 +398,7 @@ export function apply(ctx: Context, profileConfig: Config | ReturnType<typeof Co
     }
     if ('enabled' in patch && typeof patch.enabled !== 'boolean') return { error: '启用状态必须为布尔值。' }
     if ('mode' in patch && patch.mode !== 'shadow' && patch.mode !== 'enforce') return { error: '请选择观察或执行模式。' }
-    if ('provider' in patch && patch.provider !== 'typesafe' && patch.provider !== 'openrouter' && patch.provider !== 'custom') {
+    if ('provider' in patch && !JEV_PROVIDERS.some(provider => provider === patch.provider)) {
       return { error: '未知的决策服务。' }
     }
     const textFields = ['endpoint', 'model', 'apiKeyEnv', 'apiKey'] as const
@@ -411,13 +426,16 @@ export function apply(ctx: Context, profileConfig: Config | ReturnType<typeof Co
     const cfg = activeConfig()
     syncConnection(cfg)
     const next = { ...cfg, ...patch }
+    if (next.provider === 'local' && (patch.apiKey || patch.apiKeyEnv)) {
+      return { error: '本机连接无需凭据。需要认证的服务可选择自定义连接。' }
+    }
     if ('provider' in patch || textFields.some(field => Object.hasOwn(patch, field))) {
       let connection: ProviderConnection
       try { connection = providerConnection(next) } catch (error) {
         return { error: error instanceof Error ? error.message : '连接配置无效。' }
       }
       const changesTarget = connection.provider !== route?.provider || connection.origin !== route?.origin
-      if (changesTarget) {
+      if (changesTarget && connection.provider !== 'local') {
         if ((cfg.apiKey?.trim() && !Object.hasOwn(patch, 'apiKey')) || (cfg.apiKeyEnv?.trim() && !Object.hasOwn(patch, 'apiKeyEnv'))) {
           return { error: '切换服务或地址时，请为新连接选择凭据。' }
         }
@@ -450,6 +468,11 @@ export function apply(ctx: Context, profileConfig: Config | ReturnType<typeof Co
     return { persisted: false }
   }
 
+  const testConnection = (options: PingOptions) => {
+    syncConnection()
+    return jev.ping(options)
+  }
+
   // Panel API: browser-side settings page fetches from these routes.
   // Wrapped in inject to defer registration until the connection service is available.
   ctx.inject(['connection'], () => {
@@ -459,10 +482,7 @@ export function apply(ctx: Context, profileConfig: Config | ReturnType<typeof Co
       getCalibration: async (model): Promise<CalibrationReport> => (await buildCalibration(false, model)).report,
       // The dashboard polls the tail window. /jev-impact keeps the full active log.
       getImpact: async (): Promise<ImpactSummary> => summarizeImpact(await telemetry.entries(5000)),
-      testConnection: (apiKeyOverride, signal) => {
-        syncConnection()
-        return jev.ping({ apiKeyOverride, signal })
-      },
+      testConnection,
       getLog: (limit) => telemetry.recentEntries(limit),
       getReadiness: async (): Promise<ShadowReadiness> => {
         const window = await telemetry.entries(2000)
@@ -595,6 +615,17 @@ export function apply(ctx: Context, profileConfig: Config | ReturnType<typeof Co
 
   ctx.inject(['commands'], (commandsCtx) => {
     void commandsCtx.commands.register({
+      definitionId: jevFindDefinitionId,
+      name: 'jev-find',
+      description: '查当前工作区的历史会话与引用，--semantic 会用当前决策服务重排',
+      input: { hint: '[--semantic] <关键词> [ :: 这次要找什么]' },
+      recordInput: false,
+      handler: (invocation) => {
+        syncConnection()
+        return findSessions(invocation, commandsCtx.get('sessionQuery'), jev, telemetry)
+      },
+    })
+    void commandsCtx.commands.register({
       definitionId: jevStatsDefinitionId,
       name: 'jev-stats',
       description: '查看 Jev 决策统计（默认最近 200 条，--all 全量）',
@@ -716,6 +747,7 @@ export function apply(ctx: Context, profileConfig: Config | ReturnType<typeof Co
           credentials: `凭据库（${s.keyReference}）`,
           env: `环境（${s.keyReference}）`,
           none: `未找到 ${s.keyReference}（在面板配置 Key，或运行 /jev-key）`,
+          'not-required': '本机回环连接，无需 API Key',
         }[s.keySource])
         const text = [
           '```',
@@ -727,15 +759,33 @@ export function apply(ctx: Context, profileConfig: Config | ReturnType<typeof Co
           s.connectionError === undefined ? '' : `  连接   ${s.connectionError}`,
           `  守门   ${settings.guardEnabled ? '✅' : '❌'}  预批 ${settings.preapproveEnabled ? '✅' : '❌'}  停滞 ${settings.stagnationEnabled ? '✅' : '❌'}  注入扫描 ${settings.untrustedScanEnabled ? '✅' : '❌'}`,
           s.dailyCostLimitUsd > 0
-            ? `  成本   今日 $${s.costTodayUsd.toFixed(6)} / 限额 $${s.dailyCostLimitUsd.toFixed(2)}${s.costTodayUsd >= s.dailyCostLimitUsd ? '（已超限，降级中）' : ''}`
+            ? `  成本   今日 $${s.costTodayUsd.toFixed(6)} / 限额 $${s.dailyCostLimitUsd.toFixed(2)}${s.costTodayUsd >= s.dailyCostLimitUsd && s.provider !== 'local' ? '（已超限，降级中）' : ''}`
             : '',
           `  Key    ${key}`,
           (s.preapproveAllowlist ?? []).length === 0 ? '  预批白名单为空，不会自动批任何工具' : '',
-          '  控制: /jev-on /jev-off /jev-mode',
-          '  统计: /jev-stats │ 明细: /jev-log │ 校准: /jev-calibrate │ 归因: /jev-impact │ 名单: /jev-allowlist',
+          '  控制: /jev-on /jev-off /jev-mode │ 连接: /jev-test',
+          '  统计: /jev-stats │ 明细: /jev-log │ 校准: /jev-calibrate │ 归因: /jev-impact │ 名单: /jev-allowlist │ 历史: /jev-find',
           '```',
         ].filter(line => line.length > 0).join('\n')
         return { kind: 'success', text }
+      },
+    })
+    void commandsCtx.commands.register({
+      definitionId: jevTestDefinitionId,
+      name: 'jev-test',
+      description: '测试当前连接，检查单选、是非概率和分级评分',
+      handler: async (): Promise<CommandResult> => {
+        const local = activeConfig().provider === 'local'
+        const result = await testConnection({ checkProtocol: true })
+        const checks = result.checks
+        const text = pingText(result, local)
+        return {
+          kind: result.ok && result.error !== 'rate-limited' ? 'success' : 'error',
+          text: checks === undefined ? text : [
+            text,
+            PROTOCOL_LABELS.map(({ type, label }) => `${label} ${checks[type] ? '通过' : '未通过'}`).join(' · '),
+          ].join('\n'),
+        }
       },
     })
     void commandsCtx.commands.register({

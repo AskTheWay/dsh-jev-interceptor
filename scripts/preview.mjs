@@ -8,6 +8,11 @@ const root = fileURLToPath(new URL('../', import.meta.url))
 const routerModel = 'typesafe/jev-1.14-20261014'
 const typesafeModel = 'jev-1.14.0'
 const olderModel = 'jev-1.13.0'
+const localEndpoint = 'http://127.0.0.1:8080/v1/systemone'
+const localModels = [
+  { id: 'laya-demo', declaredDecisionModel: true },
+  { id: 'partial-protocol-demo', declaredDecisionModel: false },
+]
 const startStatus = () => ({
   enabled: true,
   mode: 'enforce',
@@ -226,11 +231,20 @@ const server = createServer(async (request, response) => {
           reason: scenario === 'empty' ? '等待观察样本' : '观察样本充足，可检查校准结果后评估切换',
         })
       if (route === 'calibration') return send(calibration(url.searchParams.get('model') ?? undefined))
+      if (route === 'local-models') return send({ models: localModels })
       if (route === 'test') {
-        const { apiKey } = await body()
-        if (!apiKey && !status.keyConfigured) return send({ ok: false, latencyMs: 0, error: 'no-key' })
-        if (!apiKey) status.activeModel = status.model
-        return send({ ok: true, latencyMs: 218, model: status.model })
+        const { apiKey, checkProtocol } = await body()
+        const local = status.provider === 'local'
+        if (!local && !apiKey && !status.keyConfigured) return send({ ok: false, latencyMs: 0, error: 'no-key' })
+        if (local || !apiKey) status.activeModel = status.model
+        const checks = checkProtocol ? { choice: true, noul: true, score: status.model !== 'partial-protocol-demo' } : undefined
+        return send({
+          ok: true,
+          latencyMs: local ? 32 : 218,
+          model: status.model,
+          checks,
+          ...(checks?.score === false ? { error: 'protocol-incomplete' } : {}),
+        })
       }
       if (route === 'config' && request.method === 'PUT') {
         if (scenario === 'save-error') return send({ error: '预览：模拟保存失败' }, 500)
@@ -248,20 +262,28 @@ const server = createServer(async (request, response) => {
           : provider === 'openrouter'
             ? { endpointOrigin: 'https://openrouter.ai', model: routerModel, activeModel: routerModel, keyReference: 'OPENROUTER_API_KEY' }
             : {}
-        let endpointOrigin
-        if (endpoint) {
-          try { endpointOrigin = new URL(endpoint).origin } catch { return send({ error: '端点必须是完整的 HTTP 或 HTTPS 地址。' }, 400) }
+        const local = (provider ?? status.provider) === 'local'
+        let endpointUrl
+        if (endpoint || local) {
+          try {
+            endpointUrl = new URL(endpoint || status.localEndpoint || localEndpoint)
+          } catch {
+            return send({ error: '端点必须是完整的 HTTP 或 HTTPS 地址。' }, 400)
+          }
         }
         status = {
           ...status,
           ...settings,
           ...preset,
           ...(provider ? { provider } : {}),
-          ...(endpointOrigin ? { endpointOrigin } : {}),
+          ...(endpointUrl ? { endpointOrigin: endpointUrl.origin } : {}),
           ...(model ? { model, activeModel: null } : {}),
           ...(apiKeyEnv ? { keyReference: apiKeyEnv } : {}),
           ...(typeof apiKey === 'string' ? { keyConfigured: apiKey.length > 0, keySource: apiKey ? 'config' : 'none' } : {}),
           ...(preapproveToolAllowlist ? { preapproveAllowlist: preapproveToolAllowlist } : {}),
+          ...(local ? {
+            localEndpoint: endpointUrl.href, keyConfigured: false, keySource: 'not-required', keyReference: null,
+          } : { localEndpoint: undefined }),
         }
         if (guardConfidenceMin !== undefined) guardConfidence = guardConfidenceMin
         return send({ ok: true, persisted: true })

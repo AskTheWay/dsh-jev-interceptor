@@ -13,6 +13,10 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
+import { pingText, PROTOCOL_LABELS } from '../connection-diagnostics.js'
+import type { PingResult } from '../jev.js'
+import { LOCAL_ENDPOINT, resolveLocalEndpoint } from '../local-endpoint.js'
+import type { LocalModelResult } from '../local-service.js'
 import { PANEL_CSS } from './panel-css.js'
 import { Icon } from './Icons.js'
 import type { IconName } from './Icons.js'
@@ -25,11 +29,12 @@ interface JevStatus {
   model: string
   activeModel?: string | null
   endpointOrigin?: string | null
+  localEndpoint?: string
   connectionError?: string
-  keyReference?: string
+  keyReference?: string | null
   keyError?: string
   keyConfigured: boolean
-  keySource: 'config' | 'credentials' | 'env' | 'none'
+  keySource: 'config' | 'credentials' | 'env' | 'none' | 'not-required'
   /** 设置服务落盘路径；null = 不落盘（保存只在本运行生效）。 */
   persistPath?: string | null
   /** 当日已花（USD，进程内记账）。 */
@@ -158,6 +163,7 @@ const TAG_META: Record<string, { label: string; hint: string; tone: Tone }> = {
   guard: { label: '守门人', hint: '工具调用的风险 / 不可逆 / 注入判断', tone: 'brand' },
   preapprove: { label: '预批准', hint: '核对授权范围与可逆性', tone: 'ok' },
   'session-reference': { label: '会话保留', hint: '@ 引用快照的价值打分', tone: 'business' },
+  'session-search': { label: '会话检索', hint: '/jev-find --semantic 的历史会话相关性排序', tone: 'business' },
   'approval-loop': { label: '审批一致率', hint: '影子决策与人工决定的对照', tone: 'muted' },
   stagnation: { label: '停滞检测', hint: '重复失败时提醒换路', tone: 'warn' },
   untrusted: { label: '注入扫描', hint: '工具结果中的注入指令标记与拦截', tone: 'err' },
@@ -179,6 +185,7 @@ const ACTION_META: Record<string, { label: string; tone: Tone; fallback?: boolea
   skipped: { label: '跳过', tone: 'muted' },
   'retention-scored': { label: '打分保留', tone: 'ok' },
   'retention-fifo': { label: 'FIFO 淘汰', tone: 'muted' },
+  reranked: { label: '相关性排序', tone: 'ok' },
   agreement: { label: '一致率', tone: 'brand' },
   'stagnation-alert': { label: '停滞提醒', tone: 'warn' },
   marked: { label: '标记注入', tone: 'err' },
@@ -208,6 +215,7 @@ const BUCKET_LABEL: Record<string, { label: string; tone: Tone }> = {
 const PROVIDERS = [
   { id: 'typesafe', label: 'TypeSafe', hint: 'TypeSafe 直连' },
   { id: 'openrouter', label: 'OpenRouter', hint: '通过 System One 接口调用' },
+  { id: 'local', label: '本机服务', hint: '连接本机决策模型，无需 API Key' },
   { id: 'custom', label: '自定义', hint: '兼容 Jev 协议的代理或自建端点' },
 ] as const
 
@@ -218,30 +226,17 @@ const KEY_SOURCE: Record<string, string> = {
   credentials: '凭据库',
   env: '环境变量',
   none: '未配置',
+  'not-required': '无需 API Key',
 }
 
-/** 连接测试结果（本地镜像宿主 PingResult）。 */
-interface PingResult {
-  ok: boolean
-  latencyMs: number
-  model?: string
-  error?: string
-}
-
-/** Connection feedback distinguishes a verified answer from a throttled request. */
-const PING_ERROR: Record<string, string> = {
-  'no-key': '未配置 API Key',
-  'invalid-connection': '请先保存有效的连接配置。',
-  'connection-changed': '连接已变更，请重新测试。',
-  'credential-unavailable': '凭据服务暂不可用。',
-  aborted: '连接测试已取消。',
-  network: '网络错误：无法连接端点',
-  timeout: '超时：检查网络/代理，或端点响应过慢',
-  auth: '认证失败：Key 无效或已过期',
-  'not-found': '端点不存在：检查 Provider 或 Base URL',
-  'rate-limited': '服务返回限流，请稍后复测',
-  server: '服务端错误：Provider 侧问题',
-  'invalid-response': '响应格式异常：端点可能不是 Jev decisions API',
+const DISCOVERY_ERRORS: Record<string, string> = {
+  'invalid-endpoint': '请输入 DSH 宿主的回环地址。',
+  network: '无法连接到 DSH 宿主上的服务，请检查端口和服务状态。',
+  timeout: '服务未及时返回模型列表，可以手动填写模型 ID。',
+  'http-404': '服务没有提供 /v1/models，请手动填写模型 ID。',
+  'http-401': '服务要求认证，请使用自定义连接配置凭据。',
+  'http-403': '服务拒绝访问模型列表，请检查认证设置。',
+  'invalid-response': '服务返回的模型列表格式不兼容，请手动填写模型 ID。',
 }
 
 /** Key 脱敏：保留头 3 尾 4，中间打码；过短的 key 全打码。 */
@@ -249,14 +244,6 @@ function maskKey(value: string): string {
   const v = value.trim()
   if (v.length <= 8) return '••••••••'
   return `${v.slice(0, 3)}••••${v.slice(-4)}`
-}
-
-/** 连接测试结果的一行文案。 */
-function pingText(result: PingResult): string {
-  if (result.ok && result.error === undefined) {
-    return `连接正常${result.model !== undefined ? ` · ${result.model}` : ''} · ${String(result.latencyMs)}ms`
-  }
-  return `${PING_ERROR[result.error ?? ''] ?? `失败（${result.error ?? '未知错误'}）`} · ${String(result.latencyMs)}ms`
 }
 
 const TABS = [
@@ -878,6 +865,8 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
   const [endpointDraft, setEndpointDraft] = useState('')
   const [modelDraft, setModelDraft] = useState('')
   const [credentialDraft, setCredentialDraft] = useState('')
+  const [discoveryBusy, setDiscoveryBusy] = useState(false)
+  const [discovery, setDiscovery] = useState<{ endpoint: string; result: LocalModelResult } | null>(null)
   const [filterAction, setFilterAction] = useState('all')
   const [filterMode, setFilterMode] = useState('all')
   const [filterTag, setFilterTag] = useState('all')
@@ -1023,25 +1012,25 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
     setPingBusy(true)
     setPingResult(null)
     try {
-      const draft = keyLocked || keyDraft.trim().length < 10 ? undefined : keyDraft.trim()
+      const draft = status?.provider === 'local' || keyLocked || keyDraft.trim().length < 10 ? undefined : keyDraft.trim()
       const response = await fetch(`${API}/test`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(draft === undefined ? {} : { apiKey: draft }),
+        body: JSON.stringify({ checkProtocol: true, apiKey: draft }),
       })
       if (!response.ok) {
         setPingResult({ ok: false, latencyMs: 0, error: `http-${response.status}` })
       } else {
         const result = (await response.json()) as PingResult
         setPingResult(result)
-        if (result.ok && result.error === undefined && draft === undefined) void load(true)
+        if (result.ok && result.error !== 'rate-limited' && draft === undefined) void load(true)
       }
     } catch {
       setPingResult({ ok: false, latencyMs: 0, error: 'network' })
     } finally {
       setPingBusy(false)
     }
-  }, [keyDraft, keyLocked, load])
+  }, [status?.provider, keyDraft, keyLocked, load])
 
   const runCalibration = useCallback(async (model: string): Promise<void> => {
     setCalibBusy(true)
@@ -1179,26 +1168,66 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
   const mode = status === null ? 'shadow' : status.mode
   const keySource = status === null ? 'none' : status.keySource
   const selectedProvider = providerDraft ?? provider
+  const activeLocal = provider === 'local'
+  const choosingLocal = selectedProvider === 'local'
   const choosingCustom = selectedProvider === 'custom'
   const endpointInput = endpointDraft.trim()
   const modelInput = modelDraft.trim()
   const credentialInput = credentialDraft.trim()
+  const localPlaceholder = status?.localEndpoint ?? LOCAL_ENDPOINT
+  let localAddress: URL | undefined
+  let localAddressError: string | undefined
+  if (choosingLocal) {
+    try {
+      localAddress = resolveLocalEndpoint(endpointInput || localPlaceholder)
+    } catch (error) {
+      localAddressError = error instanceof Error ? error.message : '本机端点无效。'
+    }
+  }
   const connectionDirty = selectedProvider !== provider
-    || (choosingCustom && (endpointInput !== '' || modelInput !== '' || credentialInput !== ''))
+    || ((choosingCustom || choosingLocal) && (endpointInput !== '' || modelInput !== ''))
+    || (choosingCustom && credentialInput !== '')
   let draftOrigin = status?.endpointOrigin
   if (choosingCustom && endpointInput !== '') {
     try { draftOrigin = new URL(endpointInput).origin } catch { draftOrigin = null }
   }
+  if (choosingLocal) draftOrigin = localAddress?.origin
   const changesTarget = selectedProvider !== provider || draftOrigin !== status?.endpointOrigin
   const customReady = (!changesTarget || (endpointInput !== '' && draftOrigin !== null))
     && (endpointInput !== '' || status?.endpointOrigin != null)
     && (modelInput !== '' || (provider === 'custom' && !!status?.model))
     && (!changesTarget || credentialInput !== '')
+  const localModel = modelInput || (activeLocal ? status?.model ?? '' : '')
+  const invalidConnectionDraft = (choosingCustom && !customReady) || (choosingLocal && (!localAddress || !localModel))
+  const localDiscovery = choosingLocal && discovery?.endpoint === localAddress?.href ? discovery?.result : undefined
+  const discoveredModels = localDiscovery !== undefined && 'models' in localDiscovery ? localDiscovery.models : []
+  const findLocalModels = async (): Promise<void> => {
+    if (localAddress === undefined) return
+    const endpoint = localAddress.href
+    setDiscoveryBusy(true)
+    setDiscovery(null)
+    try {
+      const response = await fetch(`${API}/local-models`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ endpoint }),
+      })
+      const result = response.ok
+        ? (await response.json()) as LocalModelResult
+        : { error: `http-${response.status}` }
+      setDiscovery({ endpoint, result })
+    } catch {
+      setDiscovery({ endpoint, result: { error: 'network' } })
+    } finally {
+      setDiscoveryBusy(false)
+    }
+  }
   const clearConnectionDraft = (): void => {
     setProviderDraft(null)
     setEndpointDraft('')
     setModelDraft('')
     setCredentialDraft('')
+    setDiscovery(null)
   }
   const clearKeyDraft = (): void => {
     setKeyDraft('')
@@ -1211,16 +1240,20 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
     if (await applyPatch('key-reference', { apiKey: '' })) clearKeyDraft()
   }
   const saveConnection = async (): Promise<void> => {
-    if (!connectionDirty || (choosingCustom && !customReady) || busy !== '' || pingBusy) return
+    if (!connectionDirty || invalidConnectionDraft || busy !== '' || pingBusy) return
     const patch: Record<string, unknown> = { provider: selectedProvider }
-    if (choosingCustom) {
+    if (choosingLocal) {
+      patch.endpoint = localAddress?.href ?? ''
+      patch.model = localModel
+      if (!activeLocal) patch.apiKeyEnv = ''
+    } else if (choosingCustom) {
       if (endpointInput !== '') patch.endpoint = endpointInput
       if (modelInput !== '') patch.model = modelInput
       if (credentialInput !== '') patch.apiKeyEnv = credentialInput
     } else {
       Object.assign(patch, { endpoint: '', model: '', apiKeyEnv: '' })
     }
-    if (changesTarget) patch.apiKey = ''
+    if (changesTarget && !(choosingLocal && activeLocal)) patch.apiKey = ''
     if (await applyPatch('connection', patch)) {
       clearConnectionDraft()
       setPingResult(null)
@@ -1228,7 +1261,7 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
     }
   }
 
-  useEffect(() => { setPingResult(null) }, [status?.provider, status?.model, status?.endpointOrigin])
+  useEffect(() => { setPingResult(null) }, [status?.provider, status?.model, status?.endpointOrigin, status?.localEndpoint])
   const canApplyCalibration = calib?.scope === undefined
     || (calib.scope.model !== null && calib.scope.model === (status?.activeModel === undefined ? calib.scope.currentModel : status.activeModel))
   const activeFilters =
@@ -1274,9 +1307,11 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
 
   const renderOnboarding = (): React.JSX.Element | null => {
     if (status === null) return null
-    const keyReady = status.keyConfigured || status.keySource === 'credentials' || status.keySource === 'env'
-    if (keyReady && status.enabled && status.mode === 'enforce') return null
-    if (keyReady && status.enabled && aggregate.calls > 0)
+    const connected = activeLocal
+      ? status.connectionError === undefined && (status.activeModel != null || (pingResult?.ok === true && pingResult.error !== 'rate-limited'))
+      : status.keyConfigured || status.keySource === 'credentials' || status.keySource === 'env'
+    if (connected && status.enabled && status.mode === 'enforce') return null
+    if (connected && status.enabled && aggregate.calls > 0)
       return (
         <div className="jev-banner">
           <Icon name="info" />
@@ -1294,9 +1329,9 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
       )
     const steps = [
       {
-        done: keyReady,
+        done: connected,
         title: '连接 Jev',
-        hint: '在设置中配置 Key 并测试连接',
+        hint: activeLocal ? '在 DSH 宿主启动本机服务，然后测试连接' : '在设置中配置 Key 或本机服务',
         action: (
           <button
             className="jev-btn"
@@ -1329,7 +1364,7 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
         title: '评估后执行',
         hint: readiness?.reason ?? '积累样本后，检查风险与一致率',
         action:
-          keyReady && status.enabled && readiness?.ready ? (
+          connected && status.enabled && readiness?.ready ? (
             <button
               className="jev-btn"
               disabled={busy !== ''}
@@ -1921,8 +1956,8 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
             <p>配置服务、管理审批范围，修改后即时生效。</p>
           </div>
           <span className="jev-setting-status">
-            <i className="jev-dot" style={{ color: keySource === 'none' ? TONE.warn : TONE.ok }} />
-            {keySource === 'none' ? '尚未配置 Key' : '已配置凭据'}
+            <i className="jev-dot" style={{ color: keySource === 'none' || status?.connectionError ? TONE.warn : TONE.ok }} />
+            {activeLocal ? '本机连接' : keySource === 'none' ? '尚未配置 Key' : '已配置凭据'}
           </span>
         </div>
         <div className="jev-grid">
@@ -1940,7 +1975,7 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
                   type="button"
                   data-on={selectedProvider === item.id ? '1' : '0'}
                   aria-pressed={selectedProvider === item.id}
-                  disabled={busy !== '' || pingBusy}
+                  disabled={busy !== '' || pingBusy || discoveryBusy}
                   onClick={() => {
                     clearConnectionDraft()
                     setProviderDraft(item.id === provider ? null : item.id)
@@ -1954,32 +1989,69 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
             <Fact label="请求模型">{status?.model || '未配置'}</Fact>
             {status?.activeModel != null && status.activeModel !== status.model &&
               <Fact label="实际响应模型">{status.activeModel}</Fact>}
-            {status?.endpointOrigin && <Fact label="当前地址">{status.endpointOrigin}</Fact>}
+            {(status?.localEndpoint ?? status?.endpointOrigin) &&
+              <Fact label="当前地址">{status?.localEndpoint ?? status?.endpointOrigin}</Fact>}
             {status?.connectionError && <p className="jev-note" style={{ color: TONE.err }}>{status.connectionError}</p>}
             <form className="jev-field" onSubmit={(event) => { event.preventDefault(); void saveConnection() }}>
-              {choosingCustom && <Fragment>
+              {(choosingCustom || choosingLocal) && <Fragment>
                 <div className="jev-field">
-                  <label className="jev-field-label" htmlFor="jev-endpoint">完整端点</label>
+                  <label className="jev-field-label" htmlFor="jev-endpoint">{choosingLocal ? '本机服务地址' : '完整端点'}</label>
                   <input className="jev-input" id="jev-endpoint" type="url"
-                    placeholder="https://example.com/v1/systemone" value={endpointDraft}
+                    placeholder={choosingLocal ? localPlaceholder : 'https://example.com/v1/systemone'} value={endpointDraft}
+                    aria-invalid={localAddressError !== undefined}
+                    aria-describedby={choosingLocal ? 'jev-local-address-note' : undefined}
                     onChange={(event) => { setEndpointDraft(event.target.value) }} />
+                  {choosingLocal && <p id="jev-local-address-note" className="jev-note"
+                    style={localAddressError === undefined ? undefined : { color: TONE.err }}>
+                    {localAddressError ?? '地址从 DSH 宿主访问。留空时使用上方显示的地址。'}
+                  </p>}
                 </div>
+                {choosingLocal && <div className="jev-field">
+                  <div className="jev-toolbar">
+                    <button type="button" className="jev-btn" onClick={() => { void findLocalModels() }}
+                      disabled={localAddress === undefined || discoveryBusy || busy !== '' || pingBusy}>
+                      {discoveryBusy ? '正在发现…' : '发现模型'}
+                    </button>
+                  </div>
+                  {localDiscovery !== undefined && 'error' in localDiscovery && <p className="jev-note" role="status" style={{ color: TONE.warn }}>
+                    {DISCOVERY_ERRORS[localDiscovery.error] ?? `读取模型列表失败（${localDiscovery.error}），可以手动填写模型 ID。`}
+                  </p>}
+                  {localDiscovery !== undefined && 'models' in localDiscovery && discoveredModels.length === 0 &&
+                    <p className="jev-note" role="status">列表里没有决策模型。可以手动填写服务提供的模型 ID。</p>}
+                  {discoveredModels.length > 0 && <Fragment>
+                    <label className="jev-field-label" htmlFor="jev-local-models">已发现的模型</label>
+                    <select className="jev-select" id="jev-local-models"
+                      value={discoveredModels.some(item => item.id === localModel) ? localModel : ''}
+                      onChange={(event) => { setModelDraft(event.target.value) }}>
+                      <option value="">选择模型</option>
+                      {discoveredModels.map(item =>
+                        <option key={item.id} value={item.id}>
+                          {item.id}{item.declaredDecisionModel ? '' : '（待测试）'}
+                        </option>,
+                      )}
+                    </select>
+                  </Fragment>}
+                </div>}
                 <div className="jev-field">
                   <label className="jev-field-label" htmlFor="jev-model">模型 ID</label>
-                  <input className="jev-input" id="jev-model" placeholder={provider === 'custom' ? status?.model : '例如 jev-1.14.0'}
+                  <input className="jev-input" id="jev-model"
+                    placeholder={selectedProvider === provider && status?.model ? status.model : choosingLocal ? '例如 laya' : '例如 jev-1.14.0'}
                     value={modelDraft} onChange={(event) => { setModelDraft(event.target.value) }} />
                 </div>
-                <div className="jev-field">
+                {choosingCustom && <div className="jev-field">
                   <label className="jev-field-label" htmlFor="jev-credential">凭据引用</label>
-                  <input className="jev-input" id="jev-credential" placeholder={changesTarget ? '例如 JEV_CUSTOM_API_KEY' : status?.keyReference}
+                  <input className="jev-input" id="jev-credential" placeholder={changesTarget ? '例如 JEV_CUSTOM_API_KEY' : status?.keyReference ?? undefined}
                     value={credentialDraft} onChange={(event) => { setCredentialDraft(event.target.value) }} />
                   <p className="jev-note">填写环境变量名。在新地址上使用对应的凭据。</p>
-                </div>
+                </div>}
               </Fragment>}
               {connectionDirty && <div className="jev-field">
-                {changesTarget && keySource === 'config' && <p className="jev-note">保存新连接会移除当前保存的 Key，并改用新连接的凭据引用。</p>}
+                {changesTarget && keySource === 'config' && <p className="jev-note">
+                  {choosingLocal ? '保存新连接会清除当前保存的 Key。' : '保存新连接会移除当前保存的 Key，并改用新连接的凭据引用。'}
+                </p>}
                 <div className="jev-toolbar">
-                  <button type="submit" className="jev-btn jev-btn--primary" disabled={busy !== '' || pingBusy || (choosingCustom && !customReady)}>{busy === 'connection' ? '保存中…' : '保存连接'}</button>
+                  <button type="submit" className="jev-btn jev-btn--primary"
+                    disabled={busy !== '' || pingBusy || discoveryBusy || invalidConnectionDraft}>{busy === 'connection' ? '保存中…' : '保存连接'}</button>
                   <button type="button" className="jev-btn jev-btn--quiet" disabled={busy !== ''} onClick={clearConnectionDraft}>取消</button>
                 </div>
               </div>}
@@ -1989,22 +2061,24 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
           <section className="jev-card">
             <header className="jev-card-head">
               <div>
-                <div className="jev-card-title">API Key</div>
-                <div className="jev-card-sub">来源：{KEY_SOURCE[keySource] ?? keySource}{keySource !== 'config' && status?.keyReference ? `（${status.keyReference}）` : ''}</div>
+                <div className="jev-card-title">{choosingLocal ? '连接测试' : '凭据与连接测试'}</div>
+                <div className="jev-card-sub">{choosingLocal
+                  ? '本机服务无需 API Key。'
+                  : `来源：${KEY_SOURCE[keySource] ?? keySource}${keySource !== 'config' && status?.keyReference ? `（${status.keyReference}）` : ''}`}</div>
               </div>
             </header>
-            {status?.keyError && <p className="jev-note" style={{ color: TONE.warn }}>{status.keyError}</p>}
-            {connectionDirty && <p className="jev-note">先保存连接，再输入或测试对应的 API Key。</p>}
+            {!choosingLocal && status?.keyError && <p className="jev-note" style={{ color: TONE.warn }}>{status.keyError}</p>}
+            {connectionDirty && <p className="jev-note">请先保存新连接。</p>}
             <div className="jev-field">
-              <label className="jev-field-label" htmlFor="jev-api-key">
+              {!choosingLocal && <label className="jev-field-label" htmlFor="jev-api-key">
                 {keyLocked
                   ? '当前使用的 Key（已脱敏）'
                   : keySource === 'none'
                     ? '粘贴你的 Jev API Key'
                     : '覆盖已有 Key'}
-              </label>
+              </label>}
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                {keyLocked ? (
+                {!choosingLocal && (keyLocked ? (
                   <Fragment>
                     <input
                       id="jev-api-key"
@@ -2064,7 +2138,7 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
                       {busy === 'key' ? '…' : '保存'}
                     </button>
                   </Fragment>
-                )}
+                ))}
                 <button
                   className="jev-btn"
                   disabled={
@@ -2072,16 +2146,16 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
                     pingBusy ||
                     connectionDirty ||
                     !!status?.connectionError ||
-                    (keyDraft.trim().length > 0 ? keyDraft.trim().length < 10 : keySource === 'none')
+                    (!choosingLocal && (keyDraft.trim().length > 0 ? keyDraft.trim().length < 10 : keySource === 'none'))
                   }
-                  title="向 Provider 发一次最小真实请求，验证 Key 与端点（约 $0.00001）"
+                  title="发送一条示例请求，检查单选、是非概率和分级评分"
                   onClick={() => {
                     void runPing()
                   }}
                 >
                   {pingBusy ? '测试中…' : '测试连接'}
                 </button>
-                {keySource === 'config' && (
+                {!choosingLocal && keySource === 'config' && (
                   <button
                     className="jev-btn jev-btn--quiet"
                     disabled={busy !== '' || pingBusy || connectionDirty || !!status?.connectionError}
@@ -2092,14 +2166,21 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
                   </button>
                 )}
               </div>
-              {pingResult !== null && (
-                <p className="jev-note" role="status" style={{ color: pingResult.error === 'rate-limited' ? TONE.warn : pingResult.ok ? TONE.ok : TONE.err }}>
-                  {pingResult.error === 'rate-limited' ? '' : pingResult.ok ? '✓ ' : '✗ '}
-                  {pingText(pingResult)}
+              {pingResult !== null && !connectionDirty && <div className="jev-field" role="status">
+                <p className="jev-note" style={{ color: pingResult.error === 'rate-limited' || (pingResult.ok && pingResult.error) ? TONE.warn : pingResult.ok ? TONE.ok : TONE.err }}>
+                  {pingText(pingResult, activeLocal)}
                 </p>
-              )}
+                {pingResult.checks !== undefined && <div className="jev-chips">
+                  {PROTOCOL_LABELS.map(({ type, label }) => {
+                    const passed = pingResult.checks?.[type] === true
+                    return <Badge key={type} tone={passed ? 'ok' : 'warn'}>{label} {passed ? '通过' : '未通过'}</Badge>
+                  })}
+                </div>}
+              </div>}
             </div>
-            <p className="jev-note">测试连接会用当前输入的 Key。输入框为空时使用已配置的凭据。</p>
+            <p className="jev-note">{choosingLocal
+              ? '测试使用示例请求检查响应格式。模型表现可用观察模式评估。'
+              : '测试使用当前输入的 Key。输入框为空时使用已配置的凭据。云端服务可能对示例请求计费。'}</p>
           </section>
 
           <section className="jev-card">
@@ -2272,12 +2353,12 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
           <span className="jev-run-model">{status.model}</span>
           <span
             title={
-              (status.dailyCostLimitUsd ?? 0) > 0
+              activeLocal ? '本机服务的调用不计入云端限额' : (status.dailyCostLimitUsd ?? 0) > 0
                 ? `今日限额 $${status.dailyCostLimitUsd!.toFixed(2)}`
                 : '未设置每日限额'
             }
           >
-            <small>今日成本</small>
+            <small>{activeLocal ? '今日云端成本' : '今日成本'}</small>
             <b>{status.costTodayUsd === undefined ? '—' : fmtUsd(status.costTodayUsd)}</b>
           </span>
           <Segmented
@@ -2367,7 +2448,7 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
       )}
       {status !== null &&
         status.enabled &&
-        (status.dailyCostLimitUsd ?? 0) > 0 &&
+        !activeLocal && (status.dailyCostLimitUsd ?? 0) > 0 &&
         (status.costTodayUsd ?? 0) >= status.dailyCostLimitUsd! && (
           <div className="jev-toast jev-feedback" role="status" data-tone="warn">
             今日已达成本限额，新增判断将降级回原生流程。

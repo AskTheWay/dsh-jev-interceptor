@@ -15,6 +15,27 @@ describe('resolveSettings timeoutMs', () => {
 })
 
 describe('resolveEndpoint', () => {
+  it('normalizes loopback addresses and requires a model ID for local services', () => {
+    expect(resolveEndpoint(Config({ provider: 'local', model: 'laya' }))).toEqual({
+      endpoint: 'http://127.0.0.1:8080/v1/systemone',
+      model: 'laya',
+    })
+    expect(resolveEndpoint({ provider: 'local', endpoint: 'http://localhost:9090', model: 'laya' }).endpoint)
+      .toBe('http://127.0.0.1:9090/v1/systemone')
+    expect(resolveEndpoint({ provider: 'local', endpoint: 'http://[::1]:9090/decisions', model: 'laya' }).endpoint)
+      .toBe('http://[::1]:9090/decisions')
+    expect(() => resolveEndpoint({ provider: 'local' })).toThrow('模型 ID')
+  })
+
+  it.each([
+    'https://decisions.example.test/v1/systemone',
+    'http://192.0.2.1/v1/systemone',
+    'http://user:secret@127.0.0.1/v1/systemone',
+    'http://127.0.0.1/v1/systemone?key=secret',
+  ])('rejects unsupported local endpoint %s', (endpoint) => {
+    expect(() => resolveEndpoint({ provider: 'local', endpoint, model: 'laya' })).toThrow()
+  })
+
   it('keeps presets per provider', () => {
     const openrouter = Config({ provider: 'openrouter' })
     expect(resolveEndpoint(openrouter)).toMatchObject({

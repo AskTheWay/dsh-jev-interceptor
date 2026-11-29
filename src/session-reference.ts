@@ -43,7 +43,8 @@ import {
   type ReferenceRetentionStats,
 } from './retention.js'
 import { JevClient } from './jev.js'
-import { providerConnection, providerCredential } from './provider.js'
+import { JEV_PROVIDERS, type JevProvider } from './config.js'
+import { providerConnection, toJevConnection } from './provider.js'
 import { Telemetry } from './telemetry.js'
 import { score as scoreQuestion } from './types.js'
 
@@ -72,7 +73,7 @@ export interface Config extends BaseConfig {
   /** `shadow` (default) records would-be retention only; `enforce` lets scores order drops. */
   mode?: 'shadow' | 'enforce'
   /** Provider entry point selection, shared vocabulary with the interceptor row. */
-  provider?: 'typesafe' | 'openrouter' | 'custom'
+  provider?: JevProvider
   /** Full decisions endpoint URL; required for `custom`. */
   endpoint?: string
   /** Model id; defaults to the provider preset. */
@@ -106,7 +107,7 @@ export const Config: z<Config> = z.object({
   referenceContextFraction: z.number().min(0).max(1),
   sessionReferenceEnabled: z.boolean().default(false),
   mode: z.union(['shadow', 'enforce']).default('shadow'),
-  provider: z.union(['typesafe', 'openrouter', 'custom']).default('typesafe'),
+  provider: z.union([...JEV_PROVIDERS]).default('typesafe'),
   endpoint: z.string(),
   model: z.string(),
   apiKeyEnv: z.string().role('credential-ref'),
@@ -175,14 +176,11 @@ export default class JevSessionReferenceResolver extends SessionReferenceResolve
         this.scoring = {
           mode: config.mode ?? 'shadow',
           jev: new JevClient({
-            endpoint: connection.endpoint,
-            model: connection.model,
-            timeoutMs: config.timeoutMs ?? 2500,
+            ...toJevConnection(ctx, connection, config.timeoutMs ?? 2500),
             cooldownMs: config.cooldownMs ?? 60_000,
             failureThreshold: config.failureThreshold ?? 3,
             maxConcurrency: config.maxConcurrency ?? 4,
             cacheSize: config.cacheSize ?? 512,
-            resolveKey: async () => (await providerCredential(ctx, connection)).key,
             telemetry,
             logger: ctx.logger,
           }),

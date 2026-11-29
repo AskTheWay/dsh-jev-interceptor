@@ -11,7 +11,7 @@ import { appendFile, mkdir, open, readFile, stat, rename } from 'node:fs/promise
 import { dirname, join } from 'node:path'
 
 /** Where a decision came from. */
-export type DecisionTag = 'guard' | 'preapprove' | 'session-reference' | 'approval-loop' | 'stagnation' | 'untrusted'
+export type DecisionTag = 'guard' | 'preapprove' | 'session-reference' | 'session-search' | 'approval-loop' | 'stagnation' | 'untrusted'
 
 /** What the plugin did (or, in shadow mode, would have done). */
 export type DecisionAction =
@@ -24,6 +24,7 @@ export type DecisionAction =
   | 'skipped'
   | 'retention-scored'
   | 'retention-fifo'
+  | 'reranked'
   | 'agreement'
   | 'stagnation-alert'
   | 'marked'
@@ -416,6 +417,7 @@ const TAG_LABELS: Readonly<Record<string, string>> = {
   guard: '守门人（风险分类）',
   preapprove: '预批（自动审批）',
   'session-reference': '会话保留打分',
+  'session-search': '会话检索重排',
   'approval-loop': '审批一致率',
   stagnation: '停滞检测（换参循环）',
   untrusted: '注入扫描（结果标记）',
@@ -432,6 +434,7 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
   skipped: '跳过',
   'retention-scored': '打分保留',
   'retention-fifo': 'FIFO保留',
+  reranked: '相关性排序',
   agreement: '一致率',
   'stagnation-alert': '停滞提醒',
   marked: '标记注入',
@@ -542,6 +545,7 @@ const LOG_TAG_LABELS: Readonly<Record<string, string>> = {
   guard: '守门',
   preapprove: '预批',
   'session-reference': '保留',
+  'session-search': '检索',
   'approval-loop': '一致率',
   stagnation: '停滞',
 }
@@ -563,6 +567,7 @@ const LOG_ACTION_LABELS: Readonly<Record<string, string>> = {
   skipped: '跳过',
   'retention-scored': '打分',
   'retention-fifo': 'FIFO',
+  reranked: '重排',
   agreement: '一致',
   'stagnation-alert': '提醒',
 }

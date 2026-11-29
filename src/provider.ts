@@ -3,33 +3,38 @@ import type { Context } from '@deepseek-ai/cordis'
 import { credentialRef, isCredentialRefName, type CredentialRef } from '@deepseek-ai/dsh-credentials'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { resolveCredentialName, resolveEndpoint, type Config, type JevProvider } from './config.js'
+import type { JevConnection } from './jev.js'
 
-export interface ProviderConnection {
-  readonly provider: JevProvider
+interface ProviderRoute {
   readonly endpoint: string
   readonly origin: string
   readonly model: string
-  readonly keyRef: CredentialRef
-  readonly apiKey?: string
 }
 
+export type ProviderConnection = ProviderRoute & (
+  | { readonly provider: 'local'; readonly apiKey?: never }
+  | { readonly provider: Exclude<JevProvider, 'local'>; readonly keyRef: CredentialRef; readonly apiKey?: string }
+)
+
 export function providerConnection(config: Pick<Config, 'provider' | 'endpoint' | 'model' | 'apiKeyEnv' | 'apiKey'>): ProviderConnection {
+  const provider = config.provider ?? 'typesafe'
+  const { endpoint, model } = resolveEndpoint(config)
+  const route = { endpoint, model, origin: new URL(endpoint).origin }
+  if (provider === 'local') return { ...route, provider }
   const keyName = resolveCredentialName(config)
   if (!isCredentialRefName(keyName)) throw new Error('凭据引用必须是有效的环境变量名。')
-  const { endpoint, model } = resolveEndpoint(config)
   return {
-    provider: config.provider ?? 'typesafe',
-    endpoint,
-    model,
-    origin: new URL(endpoint).origin,
+    ...route,
+    provider,
     keyRef: credentialRef(keyName),
     apiKey: config.apiKey?.trim() || undefined,
   }
 }
 
-export type KeySource = 'config' | 'credentials' | 'env' | 'none'
+export type KeySource = 'config' | 'credentials' | 'env' | 'none' | 'not-required'
 
 export async function providerCredential(ctx: Context, connection: ProviderConnection): Promise<{ key?: string; source: KeySource }> {
+  if (connection.provider === 'local') return { source: 'not-required' }
   if (connection.apiKey !== undefined) return { key: connection.apiKey, source: 'config' }
   const credentials = ctx.get('credentials')
   if (credentials !== undefined) {
@@ -41,4 +46,14 @@ export async function providerCredential(ctx: Context, connection: ProviderConne
   }
   const key = launchEnvironmentOf(ctx).get(connection.keyRef)?.value
   return key ? { key, source: 'env' } : { source: 'none' }
+}
+
+export function toJevConnection(ctx: Context, route: ProviderConnection, timeoutMs: number): JevConnection {
+  return {
+    endpoint: route.endpoint,
+    model: route.model,
+    timeoutMs,
+    local: route.provider === 'local',
+    resolveKey: async () => (await providerCredential(ctx, route)).key,
+  }
 }
