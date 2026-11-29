@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -8,19 +8,7 @@ async function withLog(entries: readonly TelemetryEntry[]): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-jev-tel-'))
   const telemetry = new Telemetry(dir)
   for (const entry of entries) telemetry.record(entry)
-  // Fire-and-forget 写入需要落盘：轮询等全部行可见（固定等待在高负载下偶发不足）。
-  const file = join(dir, 'telemetry.jsonl')
-  const deadline = Date.now() + 2_000
-  for (;;) {
-    await new Promise((resolve) => setTimeout(resolve, 25))
-    try {
-      const raw = await readFile(file, 'utf8')
-      if (raw.split('\n').filter(line => line.length > 0).length >= entries.length) break
-    } catch {
-      // 文件尚未创建：继续等。
-    }
-    if (Date.now() > deadline) break
-  }
+  await expect.poll(() => telemetry.entries(), { timeout: 2_000 }).toHaveLength(entries.length)
   const text = await telemetry.stats()
   await rm(dir, { recursive: true, force: true })
   return text
@@ -72,7 +60,7 @@ describe('Telemetry.entries', () => {
     for (let i = 1; i <= 5; i++) {
       telemetry.record({ ...base, action: 'delegate' as const, detail: `#${String(i)}` })
     }
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await expect.poll(() => telemetry.entries(), { timeout: 2_000 }).toHaveLength(5)
     const all = await telemetry.entries()
     expect(all).toHaveLength(5)
     expect(all.at(-1)?.detail).toBe('#5')
@@ -102,7 +90,7 @@ describe('Telemetry.recentEntries', () => {
         detail: i <= 2 ? `#${String(i)} ${'x'.repeat(2048)}` : `#${String(i)}`,
       })
     }
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await expect.poll(() => telemetry.entries(), { timeout: 2_000 }).toHaveLength(6)
     const four = await telemetry.recentEntries(4)
     expect(four.map(e => e.detail?.slice(0, 2))).toEqual(['#3', '#4', '#5', '#6'])
     const all = await telemetry.recentEntries(100)
