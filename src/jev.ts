@@ -16,7 +16,9 @@ import { createHash } from 'node:crypto'
 import type { JevAnswers, JevQuestion } from './types.js'
 import { choice, noul, parseAnswers, score } from './types.js'
 import { CooldownGate, LruCache, Semaphore, type Now } from './resilience.js'
-import { estimateCostUsd, type DecisionTag, type Telemetry } from './telemetry.js'
+import type { DecisionTag, Telemetry } from './telemetry.js'
+import { estimateTypesafeCostUsd, validCostNumber, type CostSource } from './billing.js'
+import { TYPESAFE_ENDPOINT } from './config.js'
 import { requestLocal } from './local-service.js'
 
 /** One successful decision. */
@@ -29,6 +31,7 @@ export interface ClassifyResult {
   readonly latencyMs: number
   readonly inputTokens: number | undefined
   readonly costUsd: number | undefined
+  readonly costSource?: CostSource | undefined
   readonly cached: boolean
 }
 
@@ -100,7 +103,7 @@ type RequestOutcome =
   | 'retryable'
   | 'http-error'
   | 'invalid-response'
-  | { answers: JevAnswers; model: string; modelReported: boolean; inputTokens: number | undefined; costUsd: number | undefined }
+  | Omit<ClassifyResult, 'latencyMs' | 'cached'>
 
 /** 连接测试的最小预算（毫秒）：决策要快速降级，测试是用户主动等待的操作——给足下限。 */
 const PING_MIN_BUDGET_MS = 5_000
@@ -323,14 +326,8 @@ export class JevClient {
         this.countFailure(gate, outcome)
         return degrade(outcome === 'retryable' ? 'http-error' : outcome)
       }
-      // 计费调用记入当日成本：provider 上报值优先、token 估算兜底；
-      // 连 usage 都不报的 provider（自建代理）按请求体规模粗估（~4 字符/token），
-      // 保证限额对无 usage 响应也能生效。
       this.rollCostDay()
-      this.costToday.spent += outcome.costUsd
-        ?? estimateCostUsd(outcome.inputTokens)
-        ?? estimateCostUsd(Math.max(500, Math.ceil(JSON.stringify([call.state, call.questions]).length / 4)))
-        ?? 0
+      this.costToday.spent += outcome.costUsd ?? 0
       if (active !== this.active) return degrade('connection-changed')
       gate.onSuccess()
       if (outcome.modelReported && active.reportedModel !== outcome.model) {
@@ -477,15 +474,20 @@ export class JevClient {
         const usage = typeof record['usage'] === 'object' && record['usage'] !== null
           ? record['usage'] as Record<string, unknown>
           : {}
-        const inputTokens = typeof usage['input_tokens'] === 'number' ? usage['input_tokens'] : undefined
-        const reportedCost = typeof usage['cost'] === 'number' ? usage['cost'] : undefined
+        const inputTokens = validCostNumber(usage['input_tokens']) ? usage['input_tokens'] : undefined
+        const reportedCost = validCostNumber(usage['cost']) ? usage['cost'] : undefined
         const reportedModel = typeof record['model'] === 'string' && record['model'].trim() ? record['model'] : undefined
+        const model = reportedModel ?? connection.model
+        const estimated = connection.endpoint.replace(/\/$/, '') === TYPESAFE_ENDPOINT
+          ? estimateTypesafeCostUsd(model, started, inputTokens ?? Math.max(500, Math.ceil(JSON.stringify([call.state, call.questions]).length / 4)))
+          : undefined
         return {
           answers,
-          model: reportedModel ?? connection.model,
+          model,
           modelReported: reportedModel !== undefined,
           inputTokens,
-          costUsd: connection.local ? 0 : reportedCost ?? estimateCostUsd(inputTokens),
+          costUsd: connection.local ? 0 : reportedCost ?? estimated,
+          costSource: connection.local ? 'local' : reportedCost !== undefined ? 'reported' : estimated !== undefined ? 'estimated' : 'unknown',
         }
       } catch {
         // parseAnswers throws on malformed bodies; a parse failure is a

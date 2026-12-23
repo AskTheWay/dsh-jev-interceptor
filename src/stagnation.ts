@@ -386,6 +386,7 @@ async function judgeStagnation(
       latencyMs: answers.latencyMs,
       ...(answers.inputTokens === undefined ? {} : { inputTokens: answers.inputTokens }),
       ...(answers.costUsd === undefined ? {} : { costUsd: answers.costUsd }),
+      costSource: answers.costSource,
       cached: answers.cached,
     })
     const confidence = Math.min(extracted.noProgress.noul, extracted.similarFailure.noul)

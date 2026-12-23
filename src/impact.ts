@@ -19,6 +19,7 @@
  */
 
 import type { TelemetryEntry } from './telemetry.js'
+import { formatImpactCost, validCostNumber } from './billing.js'
 
 /** 一致率分桶（与 approval-loop 的 detail token 对齐）。 */
 const BUCKET_KEYS = [
@@ -53,13 +54,14 @@ export interface ImpactSummary {
     readonly enforce: Readonly<Record<(typeof BUCKET_KEYS)[number], number>>
     readonly shadow: Readonly<Record<(typeof BUCKET_KEYS)[number], number>>
   }
-  /** 成本（缓存命中不重复计费；估算仅在全部记录都缺失 costUsd 时给出）。 */
+  /** 成本按已知、估算和缺价分开汇总；缓存命中不重复计费。 */
   readonly cost: {
     readonly inputTokens: number
     readonly costUsd: number
     readonly cachedDecisions: number
-    /** costUsd 全缺（非"和为 0"）且有 token 计数时的估算（按 Jev 公开输入价）。 */
     readonly estimatedCostUsd: number | undefined
+    readonly pricedDecisions: number
+    readonly unknownDecisions: number
   }
   /** 非 cache 决策的延迟分位（毫秒；含降级等待，与 /jev-stats 同口径）。 */
   readonly latency: { readonly p50: number | undefined; readonly p95: number | undefined }
@@ -76,7 +78,7 @@ export function summarizeImpact(entries: readonly TelemetryEntry[]): ImpactSumma
   const enforce = { denied: 0, asked: 0, autoApproved: 0, stagnationAlerts: 0 }
   const emptyBuckets = () => Object.fromEntries(BUCKET_KEYS.map(key => [key, 0])) as Record<(typeof BUCKET_KEYS)[number], number>
   const agreement = { enforce: emptyBuckets(), shadow: emptyBuckets() }
-  const cost = { inputTokens: 0, costUsd: 0, cachedDecisions: 0, estimatedCostUsd: undefined as number | undefined }
+  const cost = { inputTokens: 0, costUsd: 0, cachedDecisions: 0, estimatedCostUsd: undefined as number | undefined, pricedDecisions: 0, unknownDecisions: 0 }
   const latencies: number[] = []
   const byReason: Record<string, number> = {}
   const sessions = new Set<string>()
@@ -85,7 +87,6 @@ export function summarizeImpact(entries: readonly TelemetryEntry[]): ImpactSumma
   let enforceCount = 0
   let firstTs: string | undefined
   let lastTs: string | undefined
-  let costReported = 0
 
   for (const entry of entries) {
     if (firstTs === undefined || entry.ts < firstTs) firstTs = entry.ts
@@ -109,20 +110,21 @@ export function summarizeImpact(entries: readonly TelemetryEntry[]): ImpactSumma
     }
     if (entry.action === 'degraded') {
       byReason[entry.detail ?? 'unknown'] = (byReason[entry.detail ?? 'unknown'] ?? 0) + 1
+    } else if (entry.cached === true) {
+      cost.cachedDecisions += 1
     } else {
       if (entry.inputTokens !== undefined) cost.inputTokens += entry.inputTokens
-      if (entry.costUsd !== undefined) {
-        cost.costUsd += entry.costUsd
-        costReported += 1
+      if (entry.costSource === 'unknown' || !validCostNumber(entry.costUsd)) {
+        if (entry.costSource !== undefined || entry.inputTokens !== undefined) cost.unknownDecisions += 1
+      } else {
+        cost.pricedDecisions += 1
+        if (entry.costSource === 'estimated') cost.estimatedCostUsd = (cost.estimatedCostUsd ?? 0) + entry.costUsd
+        else cost.costUsd += entry.costUsd
       }
-      if (entry.cached === true) cost.cachedDecisions += 1
     }
     // 延迟与 /jev-stats 同口径：只排除 cache；降级等待（timeout ≈ 全额预算）
     // 计入尾部——no-key/cooldown 类降级本就不带 latencyMs，自然排除。
     if (entry.latencyMs !== undefined && entry.cached !== true) latencies.push(entry.latencyMs)
-  }
-  if (costReported === 0 && cost.inputTokens > 0) {
-    cost.estimatedCostUsd = (cost.inputTokens / 1_000_000) * 0.042
   }
   const sorted = [...latencies].sort((left, right) => left - right)
   const at = (fraction: number): number | undefined =>
@@ -200,11 +202,7 @@ export function renderImpact(summary: ImpactSummary): string {
     lines.push(`   shadow 对照       Jev 转人工、人放行 ${num(shadowFriction)} 次（假设性——阈值偏紧的信号）`)
   }
   lines.push('')
-  const costText = summary.cost.costUsd > 0
-    ? usd(summary.cost.costUsd)
-    : summary.cost.estimatedCostUsd !== undefined
-      ? `≈${usd(summary.cost.estimatedCostUsd)}（按公开输入价估算）`
-      : '$0'
+  const costText = formatImpactCost(summary.cost, usd)
   lines.push('💰 成本与延迟')
   lines.push(`   Jev 决策成本     ${costText}（${num(summary.cost.inputTokens)} input tokens，${num(summary.cost.cachedDecisions)} 次缓存命中免费）`)
   if (summary.latency.p50 !== undefined) {

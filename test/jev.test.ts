@@ -13,11 +13,11 @@ function okBody(question = 'is_urgent', model = 'jev-1.13.0'): Response {
   }), { status: 200 })
 }
 
-async function makeClient(fetchFn: typeof fetch): Promise<{ client: JevClient; dir: string }> {
+async function makeClient(fetchFn: typeof fetch, options?: { endpoint?: string; now?: () => number }): Promise<{ client: JevClient; dir: string }> {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-jev-test-'))
   const telemetry = new Telemetry(dir)
   const client = new JevClient({
-    endpoint: 'https://example.test/decisions',
+    endpoint: 'https://api.typesafe.ai/v1/systemone',
     model: 'jev-latest',
     timeoutMs: 1500,
     cooldownMs: 60_000,
@@ -28,6 +28,7 @@ async function makeClient(fetchFn: typeof fetch): Promise<{ client: JevClient; d
     telemetry,
     logger: { warn: () => {} },
     fetchFn,
+    ...options,
   })
   return { client, dir }
 }
@@ -42,6 +43,24 @@ describe('JevClient', () => {
     expect(result?.model).toBe('jev-1.13.0')
     expect(result?.inputTokens).toBe(300)
     expect(result?.costUsd).toBeCloseTo(300 / 1_000_000 * 0.042, 10)
+    expect(result?.costSource).toBe('estimated')
+  })
+
+  it('uses the UTC introductory window only for direct Jev 1.16, and preserves reported zero', async () => {
+    const model = 'jev-1.16.0'
+    const before = await makeClient(async () => okBody('is_urgent', model), { now: () => Date.UTC(2026, 11, 31, 23, 59, 59) })
+    const after = await makeClient(async () => okBody('is_urgent', model), { now: () => Date.UTC(2027, 0, 1) })
+    const previousModel = await makeClient(async () => okBody('is_urgent', 'jev-1.14.0'), { now: () => Date.UTC(2026, 11, 31) })
+    const proxy = await makeClient(async () => okBody('is_urgent', model), { endpoint: 'https://example.test/systemone' })
+    expect((await before.client.classify(call))?.costUsd).toBeCloseTo(300 / 1_000_000 * 0.021, 10)
+    expect((await after.client.classify(call))?.costUsd).toBeCloseTo(300 / 1_000_000 * 0.042, 10)
+    expect((await previousModel.client.classify(call))?.costUsd).toBeCloseTo(300 / 1_000_000 * 0.042, 10)
+    expect(await proxy.client.classify(call)).toMatchObject({ costUsd: undefined, costSource: 'unknown' })
+    const free = await makeClient(async () => {
+      const payload = await okBody('is_urgent', model).json() as Record<string, unknown>
+      return Response.json({ ...payload, usage: { input_tokens: 300, cost: 0 } })
+    })
+    expect(await free.client.classify(call)).toMatchObject({ costUsd: 0, costSource: 'reported' })
   })
 
   it('serves a repeat decision from cache without a second request', async () => {
@@ -266,14 +285,14 @@ describe('live connection', () => {
     expect((await client.classify(call))?.cached).toBe(true)
     const firstSpend = client.costTodayUsd()
     client.setConnection({
-      endpoint: 'https://new.example.test/systemone',
+      endpoint: 'https://api.typesafe.ai/v1/systemone/',
       model: 'jev-latest',
       timeoutMs: 1500,
       resolveKey: async () => 'another-test-key',
     })
     expect((await client.classify(call))?.cached).toBe(false)
     expect(client.costTodayUsd()).toBeCloseTo(firstSpend * 2)
-    expect(requests).toEqual(['https://example.test/decisions', 'https://new.example.test/systemone'])
+    expect(requests).toEqual(['https://api.typesafe.ai/v1/systemone', 'https://api.typesafe.ai/v1/systemone/'])
   })
 
   it('discards an old in-flight answer after switching connections', async () => {

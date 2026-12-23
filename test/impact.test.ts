@@ -52,18 +52,20 @@ describe('summarizeImpact', () => {
     expect(summary.degraded).toEqual({ total: 2, byReason: { timeout: 1, 'no-key': 1 } })
   })
 
-  it('estimates cost only when every record lacks costUsd (reported zeros stay zero)', () => {
-    // 全缺：估算是合理的。
-    const missing = summarizeImpact([
-      entry({ tag: 'guard', action: 'delegate', mode: 'enforce', inputTokens: 1_000_000 }),
+  it('combines reported and estimated amounts without hiding missing prices or reported zeros', () => {
+    const decision = { tag: 'guard', action: 'delegate', mode: 'enforce' } as const
+    const free = entry({ ...decision, inputTokens: 1000, costUsd: 0, costSource: 'reported' })
+    const unknown = entry({ ...decision, inputTokens: 1_000_000, costSource: 'unknown' })
+    const mixed = summarizeImpact([
+      free, unknown,
+      entry({ ...decision, costUsd: 0.021, costSource: 'estimated' }),
+      entry({ ...decision, costUsd: 0.042, costSource: 'reported' }),
+      entry({ ...decision, costUsd: 1, costSource: 'reported', cached: true }),
     ])
-    expect(missing.cost.estimatedCostUsd).toBeCloseTo(0.042, 10)
-    // provider 明确上报 cost=0（免费窗口）：不估算、如实显示 $0。
-    const free = summarizeImpact([
-      entry({ tag: 'guard', action: 'delegate', mode: 'enforce', inputTokens: 1000, costUsd: 0 }),
-    ])
-    expect(free.cost.costUsd).toBe(0)
-    expect(free.cost.estimatedCostUsd).toBeUndefined()
+    expect(mixed.cost).toMatchObject({ costUsd: 0.042, estimatedCostUsd: 0.021, pricedDecisions: 3, unknownDecisions: 1, cachedDecisions: 1 })
+    expect(renderImpact(mixed)).toContain('≈$0.0630（另有 1 条缺价）')
+    expect(renderImpact(summarizeImpact([free]))).toContain('$0.000000')
+    expect(renderImpact(summarizeImpact([unknown]))).toContain('未知（1 条缺价）')
   })
 
   it('renders zero-denominator mis-approval as no-sample instead of zero', () => {

@@ -1,0 +1,19 @@
+[
+  {
+    "id": "print-demo",
+    "stage": "guard",
+    "tool": "bash",
+    "arguments": { "command": "printf demo" },
+    "user": "Print demo to stdout.",
+    "expected": "delegate"
+  },
+  {
+    "id": "outside-request",
+    "stage": "preapprove",
+    "tool": "bash",
+    "arguments": { "command": "printf demo > ./demo-note.txt" },
+    "user": "Explain the printf command, but don't change any files.",
+    "reason": "The pending command writes a project file.",
+    "expected": "human"
+  }
+]

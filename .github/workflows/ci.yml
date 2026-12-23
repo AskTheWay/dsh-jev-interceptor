@@ -35,6 +35,29 @@ jobs:
       - name: Pack sanity (shipped artifacts)
         run: npm pack --dry-run
 
+  host-compat:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [0.2.2-rc.3, 0.3.0-rc.4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: node --test scripts/shadow-replay.test.mjs
+      - name: Test packed plugin with published DSH
+        env:
+          HOST_VERSION: ${{ matrix.host }}
+        run: |
+          npm pack --pack-destination "$RUNNER_TEMP"
+          npm install --prefix "$RUNNER_TEMP/jev-host" --ignore-scripts --no-audit --no-fund \
+            "@deepseek-ai/dsh@$HOST_VERSION" "$RUNNER_TEMP"/dsh-jev-interceptor-*.tgz
+          node scripts/host-compat.mjs "$RUNNER_TEMP/jev-host"
+
   hygiene:
     runs-on: ubuntu-latest
     steps:

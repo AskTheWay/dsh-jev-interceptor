@@ -188,6 +188,7 @@ async function evaluatePreapprove(
     latencyMs: result.latencyMs,
     ...(result.inputTokens === undefined ? {} : { inputTokens: result.inputTokens }),
     ...(result.costUsd === undefined ? {} : { costUsd: result.costUsd }),
+    costSource: result.costSource,
     cached: result.cached,
     // 全精度数值样本：键表与 detail token 同名，校准器（calibrate.ts）据此重放。
     scores: {

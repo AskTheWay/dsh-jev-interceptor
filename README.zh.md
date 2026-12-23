@@ -104,6 +104,12 @@ dsh plugin --profile <name> add dsh-jev-interceptor
 
 校准默认使用当前模型的样本，并为同版本的报告保留快照。下次生成报告时，可查看上次建议的采纳情况和一致率变化。历史模型的回放可在「校准」页或通过 `/jev-calibrate --model <id>` 查看。未标明模型版本的记录仍可在日志中查看。
 
+评估是否迁移到 Jev 1.16 时，可在源码仓库运行 `node scripts/shadow-replay.mjs --send ./redacted-fixtures.json [plugin-config.json]`（先构建，设置 `TYPESAFE_API_KEY`）。同一批人工标注的脱敏样本分别发给 Typesafe 的 1.14 和 1.16，报告配对样本数、误批、误拦、漏拦、转人工率与 p95。命令会产生 API 费用，不读取会话或日志、不执行工具、不改变审批和模型配置。可选配置用于复现两边相同的阈值；没有分母时报告 `null`，不自动推荐迁移。
+
+样本格式见 `scripts/shadow-fixtures.example.json`。`guard` 的期望值是 `delegate`、`ask` 或 `deny`；`preapprove` 的期望值是 `auto-approve` 或 `human`，并须额外提供 `reason`（模拟有参数证据且已进入预批判断的请求）。只提交你允许发给 Typesafe 的数据。
+
+成本报告区分供应商实报、直连 Typesafe 的估算和缺价；日限额按实报与可估算金额计，不是供应商账单的硬上限。缺价代理应另设供应商侧限额。
+
 ## 安全模型（真正值得细读的部分）
 
 - **永不返回 `allow`。** "无异议"用 `next()` 表达，链上后续 listener（外部 hook、auto-review）的否决权完好无损。

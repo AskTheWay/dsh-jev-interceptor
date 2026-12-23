@@ -312,6 +312,7 @@ async function evaluateGuard(deps: GuardDeps, live: LiveSettings, exec: ToolExec
     latencyMs: answers.latencyMs,
     ...(answers.inputTokens === undefined ? {} : { inputTokens: answers.inputTokens }),
     ...(answers.costUsd === undefined ? {} : { costUsd: answers.costUsd }),
+    costSource: answers.costSource,
     cached: answers.cached,
     // 全精度数值样本：键表与 detail token 同名，校准器（calibrate.ts）据此重放。
     scores: {

@@ -14,6 +14,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import { pingText, PROTOCOL_LABELS } from '../connection-diagnostics.js'
+import { formatImpactCost } from '../billing.js'
 import type { PingResult } from '../jev.js'
 import { LOCAL_ENDPOINT, resolveLocalEndpoint } from '../local-endpoint.js'
 import type { LocalModelResult } from '../local-service.js'
@@ -109,7 +110,7 @@ interface Impact {
   enforce: { denied: number; asked: number; autoApproved: number; stagnationAlerts: number }
   /** 一致率分桶按模式拆开：enforce 实际发生，shadow 假设性对照。 */
   agreement: { enforce: Record<string, number>; shadow: Record<string, number> }
-  cost: { inputTokens: number; costUsd: number; cachedDecisions: number; estimatedCostUsd?: number }
+  cost: { inputTokens: number; costUsd: number; cachedDecisions: number; estimatedCostUsd?: number; pricedDecisions: number; unknownDecisions: number }
   latency: { p50?: number; p95?: number }
   degraded: { total: number; byReason: Record<string, number> }
 }
@@ -305,11 +306,8 @@ function fmtUsd(value: number): string {
   return `$${value < 0.01 ? value.toFixed(6) : value.toFixed(4)}`
 }
 
-/** 净收益卡的成本指标（有记录值用记录值，全缺时给估算，都没有返回空串）。 */
 function fmtUsdCard(cost: Impact['cost']): string {
-  if (cost.costUsd > 0) return fmtUsd(cost.costUsd)
-  if (cost.estimatedCostUsd !== undefined) return `≈${fmtUsd(cost.estimatedCostUsd)}`
-  return ''
+  return formatImpactCost(cost, fmtUsd)
 }
 
 /** 误批徽章：零分母（预批未触发）如实标"无样本"，不把 0/0 包装成 0。 */

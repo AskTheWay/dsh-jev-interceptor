@@ -129,6 +129,7 @@ async function rerank(
     latencyMs: result.latencyMs,
     inputTokens: result.inputTokens,
     costUsd: result.costUsd,
+    costSource: result.costSource,
     cached: result.cached,
   })
   return distinguishable

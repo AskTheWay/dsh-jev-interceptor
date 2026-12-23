@@ -57,6 +57,7 @@ export interface TelemetryEntry {
   readonly inputTokens?: number
   /** Estimated or reported cost in USD. */
   readonly costUsd?: number
+  readonly costSource?: import('./billing.js').CostSource | undefined
   /** Whether the answers came from the input cache. */
   readonly cached?: boolean
   /**
@@ -80,9 +81,6 @@ export interface TagStats {
   /** Agreement-bucket counts for the approval-loop tag (others stay empty). */
   approvalBuckets: Partial<Record<(typeof APPROVAL_BUCKETS)[number], number>>
 }
-
-/** Price used to estimate cost when the provider does not report one (USD per input megatok); Jev published rate. */
-const JEV_USD_PER_MTOK = 0.042
 
 /** Rotate the log above this size (bytes). */
 const ROTATE_BYTES = 20 * 1024 * 1024
@@ -400,16 +398,6 @@ function percentileLine(latencies: readonly number[]): string | undefined {
   return `p50 ${at(0.5)}ms  p95 ${at(0.95)}ms  max ${sorted[sorted.length - 1]}ms`
 }
 
-/**
- * Estimate cost in USD for one decision when the provider did not report it.
- * @param inputTokens - billed input tokens.
- * @returns estimated cost at Jev's published input rate (output is free).
- */
-export function estimateCostUsd(inputTokens: number | undefined): number | undefined {
-  if (inputTokens === undefined) return undefined
-  return (inputTokens / 1_000_000) * JEV_USD_PER_MTOK
-}
-
 // ── ASCII 可视化辅助 ─────────────────────────────────────────────────────
 
 /** Tag 中文标签 */
@@ -603,7 +591,7 @@ export function renderLogTable(entries: readonly TelemetryEntry[], fullPath?: st
 
 /** CSV 导出列（表头即这些键名）。 */
 export const LOG_CSV_COLUMNS = [
-  'ts', 'tag', 'mode', 'tool', 'callId', 'action', 'detail', 'latencyMs', 'cached', 'inputTokens', 'costUsd',
+  'ts', 'tag', 'mode', 'tool', 'callId', 'action', 'detail', 'latencyMs', 'cached', 'inputTokens', 'costUsd', 'costSource',
 ] as const
 
 /** RFC 4180 转义：含逗号/引号的字段引号包裹、内部引号翻倍、换行压平为空格。 */

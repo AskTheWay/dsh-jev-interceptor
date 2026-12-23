@@ -180,6 +180,12 @@ For direct profile configuration:
 
 Local mode connects directly to the DSH host's loopback interface, needs no API key and runs independently of the cloud cost limit. With containerized DSH, loopback means the container's network namespace. For servers that require authentication, use a custom connection and configure its credential. Use a distinct serving alias for each model or weights version to keep their telemetry identifiable. If the log shows timeouts on slower hardware, set `timeoutMs` in the profile based on the observed decision latency.
 
+Impact reports distinguish reported costs, direct Typesafe estimates, and missing prices. The daily limit counts reported and estimable spend; set a provider-side limit if your proxy does not report costs.
+
+To compare Jev 1.14 and 1.16 without affecting live approvals, build the source checkout and run `node scripts/shadow-replay.mjs --send ./redacted-fixtures.json [plugin-config.json]` with `TYPESAFE_API_KEY` set. This sends the explicitly supplied fixtures to Typesafe twice and incurs API costs. It does not read sessions, run tools, change plugin settings, or recommend a model switch. The optional config supplies the same thresholds to both models.
+
+See `scripts/shadow-fixtures.example.json` for the fixture format. For `guard`, labels are `delegate`, `ask`, or `deny`. For `preapprove`, labels are `auto-approve` or `human`; include `reason` to model an approval request that has already passed the evidence gate. Use only redacted inputs you consent to send.
+
 ### Find prior fixes and cite their sessions
 
 ```text
