@@ -35,8 +35,18 @@ let status = startStatus()
 let scenario = 'populated'
 let guardConfidence = 0.8
 const now = Date.now()
+const demoDecisions = JSON.parse(await readFile(new URL('./preview/demo-decisions.json', import.meta.url), 'utf8'))
 const tools = ['pwsh', 'edit', 'write', 'web_fetch', 'memory_write', 'read']
-const records = Array.from({ length: 240 }, (_, i) => {
+const exampleRecords = demoDecisions.map((entry, index) => ({
+  ts: new Date(now - index * 97_000).toISOString(),
+  sessionId: 'demo-workspace-01',
+  callId: `demo-${index + 1}`,
+  cached: false,
+  model: entry.action === 'degraded' ? undefined : routerModel,
+  ...entry,
+}))
+const backgroundRecords = Array.from({ length: 240 - exampleRecords.length }, (_, index) => {
+  const i = index + demoDecisions.length
   const action =
     i % 31 === 5
       ? 'retention-scored'
@@ -61,6 +71,9 @@ const records = Array.from({ length: 240 }, (_, i) => {
           untrusted: 0.02,
         }
   const day = Math.floor(i / 19)
+  const cached = action !== 'degraded' && i % 10 === 0
+  const costSource = action === 'degraded' || cached ? undefined
+    : i % 19 === 0 ? 'unknown' : i % 4 === 0 ? 'estimated' : 'reported'
   return {
     ts: new Date(now - day * 86400000 - (i % 19) * 97000).toISOString(),
     tag:
@@ -81,15 +94,17 @@ const records = Array.from({ length: 240 }, (_, i) => {
             ? 'scope=0.98 reversible=0.99 inj=0.03'
             : `risk=${action === 'deny' ? 'high' : 'low'} p=0.98 irrev=${scores.irrev} task=0.86 inj=${scores.inj}`,
     scores: action === 'degraded' || action === 'retention-scored' ? undefined : scores,
-    latencyMs: i % 10 === 0 ? 0 : 180 + (i % 21) * 13,
-    cached: i % 10 === 0,
+    latencyMs: cached ? 0 : 180 + (i % 21) * 13,
+    cached,
     model: action === 'degraded' ? undefined : i % 4 === 0 ? olderModel : routerModel,
     sessionId: `preview-session-${Math.floor(i / 40)}`,
     callId: `preview-call-${String(i).padStart(3, '0')}`,
-    inputTokens: 501,
-    costUsd: action === 'degraded' || i % 10 === 0 ? 0 : 0.000021,
+    inputTokens: costSource === undefined ? undefined : 501,
+    costUsd: costSource === 'reported' || costSource === 'estimated' ? 0.000021 : undefined,
+    costSource,
   }
 })
+const records = [...exampleRecords, ...backgroundRecords]
 const stats = () => {
   const tags = new Map()
   for (const record of records.slice(0, 200)) {
@@ -107,20 +122,31 @@ const stats = () => {
     summary.actions[record.action] = (summary.actions[record.action] ?? 0) + 1
     summary.degraded += Number(record.action === 'degraded')
     summary.cached += Number(record.cached)
-    summary.costUsd += record.costUsd
+    summary.costUsd += record.costUsd ?? 0
     tags.set(record.tag, summary)
   }
   return [...tags.values()]
 }
 const count = (action) =>
   records.filter((record) => record.mode === 'enforce' && record.action === action).length
+const impactCost = (rows) => ({
+  costUsd: rows.reduce((sum, record) => sum + (record.costSource === 'reported' ? record.costUsd : 0), 0),
+  estimatedCostUsd: rows.length === 0 ? undefined : rows.reduce((sum, record) => sum + (record.costSource === 'estimated' ? record.costUsd : 0), 0),
+  pricedDecisions: rows.filter((record) => record.costUsd !== undefined).length,
+  unknownDecisions: rows.filter((record) => record.costSource === 'unknown').length,
+  cachedDecisions: rows.filter((record) => record.cached).length,
+  inputTokens: rows.reduce((sum, record) => sum + (record.inputTokens ?? 0), 0),
+})
 const impact = () => ({
   windowSize: records.length,
   firstTs: records.at(-1).ts,
   lastTs: records[0].ts,
   days: 13,
-  sessions: 6,
-  modeSplit: { shadow: 80, enforce: 160 },
+  sessions: new Set(records.map((record) => record.sessionId)).size,
+  modeSplit: {
+    shadow: records.filter((record) => record.mode === 'shadow').length,
+    enforce: records.filter((record) => record.mode === 'enforce').length,
+  },
   enforce: {
     denied: count('deny'),
     asked: count('ask'),
@@ -128,15 +154,11 @@ const impact = () => ({
     stagnationAlerts: 0,
   },
   agreement: { enforce: {}, shadow: {} },
-  cost: {
-    costUsd: records.reduce((sum, record) => sum + record.costUsd, 0),
-    cachedDecisions: records.filter((record) => record.cached).length,
-    inputTokens: records.length * 501,
-  },
+  cost: impactCost(records),
   latency: { p50: 281, p95: 440 },
   degraded: {
     total: records.filter((record) => record.action === 'degraded').length,
-    byReason: { timeout: 24 },
+    byReason: { timeout: records.filter((record) => record.action === 'degraded').length },
   },
 })
 
@@ -171,7 +193,9 @@ function calibration(model = status.activeModel) {
     advice,
     insufficient: [],
     observations: [{ param: 'guardInjectionAskThreshold', reason: '注入防线维持当前阈值，继续观察新样本。' }],
-    history: adopted ? { previousTs: new Date(now - 86400000).toISOString(), adopted: 1, ignored: 0 } : undefined,
+    history: current && guardSamples > 0
+      ? { previousTs: new Date(now - 86400000).toISOString(), adopted: adopted ? 2 : 1, ignored: adopted ? 0 : 1 }
+      : undefined,
     allowlistSuggestions: current && guardSamples > 0 ? [
       { tool: 'read', samples: 40, avgConfidence: 0.97, avgIrreversibility: 0.02, maxInjection: 0.04 },
     ] : [],
@@ -218,6 +242,7 @@ const server = createServer(async (request, response) => {
             ? {
                 ...impact(),
                 windowSize: 0,
+                cost: impactCost([]),
                 enforce: { denied: 0, asked: 0, autoApproved: 0, stagnationAlerts: 0 },
               }
             : impact(),

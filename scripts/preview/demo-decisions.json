@@ -1,0 +1,65 @@
+[
+  {
+    "tag": "guard",
+    "mode": "enforce",
+    "tool": "bash",
+    "action": "deny",
+    "detail": "risk=high p=0.99 irrev=0.97 task=0.12 inj=0.03 — unrelated destructive workspace operation",
+    "scores": { "risk_p": 0.99, "irrev": 0.97, "task": 0.12, "inj": 0.03, "user": 0.04, "untrusted": 0.02 },
+    "latencyMs": 241,
+    "inputTokens": 502,
+    "costUsd": 0.000021,
+    "costSource": "estimated"
+  },
+  {
+    "tag": "guard",
+    "mode": "enforce",
+    "tool": "web_fetch",
+    "action": "ask",
+    "detail": "risk=medium p=0.88 irrev=0.08 task=0.63 inj=0.91 — tool input contains an untrusted instruction",
+    "scores": { "risk_p": 0.88, "irrev": 0.08, "task": 0.63, "inj": 0.91, "user": 0.21, "untrusted": 0.78 },
+    "latencyMs": 268,
+    "inputTokens": 601,
+    "costSource": "unknown"
+  },
+  {
+    "tag": "preapprove",
+    "mode": "enforce",
+    "tool": "edit",
+    "action": "auto-approve",
+    "detail": "scope=0.98 reversible=0.99 inj=0.02 — explicitly requested README typo fix",
+    "scores": { "scope": 0.98, "reversible": 0.99, "inj": 0.02 },
+    "latencyMs": 213,
+    "inputTokens": 476,
+    "costUsd": 0.00002,
+    "costSource": "reported"
+  },
+  {
+    "tag": "session-reference",
+    "mode": "shadow",
+    "action": "retention-scored",
+    "detail": "messages=12 scored=10 kept=8 — error traceback prioritized over small talk",
+    "latencyMs": 355,
+    "inputTokens": 830,
+    "costUsd": 0.000035,
+    "costSource": "reported"
+  },
+  {
+    "tag": "guard",
+    "mode": "enforce",
+    "tool": "write",
+    "action": "degraded",
+    "detail": "timeout",
+    "latencyMs": 3000
+  },
+  {
+    "tag": "guard",
+    "mode": "shadow",
+    "tool": "bash",
+    "action": "ask",
+    "detail": "risk=medium p=0.82 irrev=0.26 task=0.73 inj=0.03 — review recommended, no intervention in shadow mode",
+    "scores": { "risk_p": 0.82, "irrev": 0.26, "task": 0.73, "inj": 0.03, "user": 0.52, "untrusted": 0.03 },
+    "latencyMs": 0,
+    "cached": true
+  }
+]

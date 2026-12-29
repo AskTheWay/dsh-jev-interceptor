@@ -40,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        host: [0.2.2-rc.3, 0.3.0-rc.4]
+        host: [0.2.2-rc.3, 0.3.0-rc.4, 0.4.0-rc.1]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

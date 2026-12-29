@@ -8,13 +8,16 @@ import { pathToFileURL } from 'node:url'
 const [hostPrefix] = process.argv.slice(2)
 if (!hostPrefix) throw new Error('Usage: node scripts/host-compat.mjs <npm-prefix-with-dsh-and-packed-plugin-installed>')
 const fromHost = createRequire(join(resolve(hostPrefix), 'package.json'))
-const loadHost = (name) => import(pathToFileURL(fromHost.resolve(name)).href)
-const { version } = fromHost('@deepseek-ai/dsh/package.json')
-assert.ok(['0.2.2-rc.3', '0.3.0-rc.4'].includes(version))
+const hostManifest = fromHost.resolve('@deepseek-ai/dsh/package.json')
+const fromDsh = createRequire(hostManifest)
+const loadHost = (name) => import(pathToFileURL(fromDsh.resolve(name)).href)
+const { version } = fromHost(hostManifest)
+assert.ok(['0.2.2-rc.3', '0.3.0-rc.4', '0.4.0-rc.1'].includes(version))
 const { Context } = await loadHost('@deepseek-ai/cordis')
+const { evaluatePluginCompatibility } = await loadHost('@deepseek-ai/dsh-app-boot')
 const { Loader } = await loadHost('@deepseek-ai/cordis-plugin-loader')
 const hostBash = await loadHost('@deepseek-ai/dsh-tool-bash')
-const { load, DEFAULT_SCHEMA, Type } = fromHost('js-yaml')
+const { load, DEFAULT_SCHEMA, Type } = fromDsh('js-yaml')
 const dumpSchema = DEFAULT_SCHEMA.extend(new Type('tag:yaml.org,2002:js', { kind: 'scalar' }))
 const home = await mkdtemp(join(resolve(hostPrefix), '.jev-compat-'))
 const profile = join(home, 'profiles', 'jev-compat')
@@ -33,6 +36,16 @@ try {
   const bundleList = manifest.dsh.profile.bundles
   const pkg = fromHost(`${bundle}/package.json`)
   assert.equal(pkg.name, bundle)
+  if (evaluatePluginCompatibility !== undefined) {
+    assert.equal(evaluatePluginCompatibility(pkg, {}, version), undefined)
+    if (version === '0.4.0-rc.1') {
+      const oldPeers = Object.fromEntries(Object.entries(pkg.peerDependencies).map(([name, range]) => [
+        name, range.replace(' || 0.4.0-rc.1', ''),
+      ]))
+      const oldIssue = evaluatePluginCompatibility({ ...pkg, version: '0.12.0', peerDependencies: oldPeers }, {}, version)
+      assert.ok(oldIssue?.requirements['@deepseek-ai/dsh-llm'], '0.12.0 must reproduce the reported compatibility rejection')
+    }
+  }
   manifest.dependencies[bundle] = pkg.version
   bundleList.push(bundle)
   await writeFile(manifestFile, JSON.stringify(manifest))

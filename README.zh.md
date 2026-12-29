@@ -13,17 +13,20 @@
 
 中文 | [English](README.md)
 
-![dsh-jev-interceptor](imgs/screenshot-01-zh.jpeg)
+![Jev 面板概览：决策次数、延迟和实报、估算及缺价成本](imgs/image-2.png)
 
-![dsh-jev-interceptor 面板——概览](imgs/image-2.png)
+**使用 DSH 0.4.0-rc.1？请安装插件 v0.12.1。** v0.12.0 无法通过宿主的兼容性检查。
 
-<p align="center">
-  <img src="imgs/image-3.png" width="32%" alt="决策记录：可筛选明细表">
-  <img src="imgs/image-4.png" width="32%" alt="阈值校准：建议与采纳历史">
-  <img src="imgs/image-5.png" width="32%" alt="设置：Provider 与连接测试">
-</p>
+Web 面板入口：侧栏 ⚡ → Jev 决策。可以查看哪些调用被拦截、转人工、自动批准或退回 DSH 原生流程。截图使用[模拟决策记录](scripts/preview/demo-decisions.json)，次数和费用仅作演示。在源码目录安装依赖后运行 `npm run preview:ui` 即可体验，不需要 DSH profile 或 API Key。
 
-> Web 面板（侧栏 ⚡ → Jev 决策）：实时 KPI 与净收益卡、可筛选的决策明细（每行带完整证据）、跟踪采纳情况的影子阈值建议、一键连接测试。以上全部是真实插件跑真实决策的截图。
+<details>
+<summary>查看决策记录、阈值校准和连接设置</summary>
+
+![决策记录：筛选条件与展开后的判断证据](imgs/image-3.png)
+![阈值校准：按模型查看建议和采纳历史](imgs/image-4.png)
+![连接设置：服务商选择与协议测试结果](imgs/image-5.png)
+
+</details>
 
 **一口气说完它做什么：** 工具调用执行前，Jev 用一次约 $0.00002 的请求完成风险、可逆性、任务匹配度、注入嫌疑四重分类——高置信高危直接拒绝，中风险升级人工，明确授权且可逆的不再浪费你点审批弹窗。而当 `@` 引用旧会话注入快照时，Jev 逐消息给它对当前任务的价值打分——**让错误堆栈活过字节预算，而不是最旧的那句寒暄**。任何存疑、超时、没 key，都降级回 dsh 原生行为。不需要配置任何"退路"，也绝无放宽权限的可能。
 

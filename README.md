@@ -13,17 +13,20 @@
 
 English | [中文](README.zh.md)
 
-![dsh-jev-interceptor](imgs/screenshot-01.jpeg)
+![Jev overview with decision counts, latency, and reported, estimated, and missing costs](imgs/image-2.png)
 
-![dsh-jev-interceptor panel — overview](imgs/image-2.png)
+**Using DSH 0.4.0-rc.1? Install v0.12.1.** v0.12.0 is rejected by DSH's compatibility check.
 
-<p align="center">
-  <img src="imgs/image-3.png" width="32%" alt="Decision log with filters and expandable rows">
-  <img src="imgs/image-4.png" width="32%" alt="Threshold calibration advice with adoption history">
-  <img src="imgs/image-5.png" width="32%" alt="Settings with provider picker and connection test">
-</p>
+The Web panel (sidebar ⚡ → Jev 决策) shows what Jev blocked, sent for review, approved, or delegated back to DSH. Screenshots use [simulated decision records](scripts/preview/demo-decisions.json); counts and costs are illustrative. Run `npm run preview:ui` from the source checkout after installing dependencies to explore the demo without a DSH profile or API key.
 
-> The Web panel (sidebar ⚡ → Jev 决策): live KPIs and net-benefit card, a filterable decision log with full evidence per row, shadow-data threshold advice that tracks whether you adopted it, and one-click connection test. Every screenshot above is the real plugin running real decisions.
+<details>
+<summary>Decision log, threshold calibration, and connection settings</summary>
+
+![Decision log with filters and an expanded evidence row](imgs/image-3.png)
+![Threshold calibration with model selection, advice, and adoption history](imgs/image-4.png)
+![Connection settings with provider selection and protocol test results](imgs/image-5.png)
+
+</details>
 
 **What it does, in one breath:** before a tool call runs, Jev classifies its risk, irreversibility, task-fit, and injection-suspicion in one ~$0.00002 request — confident high-risk calls get denied, medium ones escalate to a human, and clearly-granted reversible ones stop wasting your clicks on approval dialogs. And when an `@session` snapshot gets injected, Jev scores every message's value for the citing task so the **error traceback survives the byte budget instead of the oldest small talk**. Every doubt, every timeout, every missing key degrades to stock dsh behavior. Nothing to configure away, nothing that can widen a permission.
 
