@@ -1,6 +1,6 @@
 {
   "name": "dsh-jev-interceptor",
-  "version": "0.12.1",
+  "version": "0.13.0",
   "description": "Millisecond System-1 judgement for every tool call in DeepSeek Harness: Jev-powered risk classification and evidence-gated auto-approval, fail-closed by construction.",
   "type": "module",
   "main": "lib/index.js",
@@ -30,6 +30,7 @@
   ],
   "scripts": {
     "build": "tsdown",
+    "dev:web": "tsdown --watch --no-clean",
     "clean": "node -e \"fs.rmSync('lib', {force: true, recursive: true})\" --input-type=module 2>/dev/null || rimraf lib",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json && tsc -p tsconfig.client.json",
     "preview:ui": "node scripts/preview.mjs",
@@ -71,6 +72,7 @@
     "@deepseek-ai/dsh-home-paths": ">=0.1.5-rc.2 <0.3.0 || 0.2.2-rc.3 || 0.3.0-rc.4 || 0.4.0-rc.1",
     "@deepseek-ai/dsh-llm": ">=0.1.5-rc.2 <0.3.0 || 0.2.2-rc.3 || 0.3.0-rc.4 || 0.4.0-rc.1",
     "@deepseek-ai/dsh-session": ">=0.1.5-rc.2 <0.3.0 || 0.2.2-rc.3 || 0.3.0-rc.4 || 0.4.0-rc.1",
+    "@deepseek-ai/dsh-session-reference": ">=0.1.5-rc.2 <0.3.0 || 0.2.2-rc.3 || 0.3.0-rc.4 || 0.4.0-rc.1",
     "@deepseek-ai/dsh-settings": ">=0.1.5-rc.2 <0.3.0 || 0.2.2-rc.3 || 0.3.0-rc.4 || 0.4.0-rc.1",
     "@deepseek-ai/dsh-tools": ">=0.1.5-rc.2 <0.3.0 || 0.2.2-rc.3 || 0.3.0-rc.4 || 0.4.0-rc.1"
   },

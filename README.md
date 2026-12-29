@@ -7,26 +7,47 @@
 [![dsh plugin](https://img.shields.io/badge/dsh-plugin-8A2BE2.svg)](https://github.com/topics/dsh-plugin)
 [![Jev](https://img.shields.io/badge/powered%20by-Jev%20%7C%20System%20One-ff6b35.svg)](https://typesafe.ai)
 
+English | [中文](README.zh.md)
+
+![A simulated release-notes session routes a local edit to DSH, asks before sharing and denies deleting the only source copy. The feature map covers one-time approval, injection and stall detection, session search and retention, model replay, cost tracking and provider fallback.](imgs/jev-interceptor-guide.png)
+
 > ⚡ **Millisecond judgement for every tool call and every recalled message — for about two millionths of a dollar each.**
 >
 > Your agent's most expensive habits: asking a poetry-writing LLM yes/no questions, and amputating your context by *age*. This plugin wires [Jev](https://typesafe.ai) — the non-generative "System One" model that broke everyone's feed — into the decision points of [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) where an LLM is overkill and rules are blind.
 
-English | [中文](README.zh.md)
+**Using DSH 0.4.0-rc.1? Install v0.13.0.** This release uses the host's session-reference resolver so the `@session` integration starts with the services required by your DSH version.
 
-![Jev overview with decision counts, latency, and reported, estimated, and missing costs](imgs/image-2.png)
+## Try the release-notes demo
 
-**Using DSH 0.4.0-rc.1? Install v0.12.1.** v0.12.0 is rejected by DSH's compatibility check.
+“Draft release notes from my source notes and save the draft locally.” These three simulated tool calls belong to the same session. The user authorized a local edit. Sharing the draft and deleting the source notes have different consequences.
 
-The Web panel (sidebar ⚡ → Jev 决策) shows what Jev blocked, sent for review, approved, or delegated back to DSH. Screenshots use [simulated decision records](scripts/preview/demo-decisions.json); counts and costs are illustrative. Run `npm run preview:ui` from the source checkout after installing dependencies to explore the demo without a DSH profile or API key.
+| Proposed tool call | What the guard does |
+|---|---|
+| Save the local draft with `edit` | **Delegate.** DSH continues its normal permission checks for the requested edit. |
+| Send the draft to the team channel | **Ask.** The user gets to decide whether the draft is ready to share. |
+| Delete the only copy of the source notes | **Deny.** The deletion is irreversible and falls outside the writing task. |
 
-<details>
-<summary>Decision log, threshold calibration, and connection settings</summary>
+To explore these records, run `npm run preview:ui` after installing the source dependencies. Open **决策记录** and search for `release-draft`. Select a row to see the risk scores behind the decision. The preview runs locally using [sample data](scripts/preview/demo-decisions.json).
 
-![Decision log with filters and an expanded evidence row](imgs/image-3.png)
-![Threshold calibration with model selection, advice, and adoption history](imgs/image-4.png)
-![Connection settings with provider selection and protocol test results](imgs/image-5.png)
+## Panel screenshots
 
-</details>
+The four tabs below show the Chinese interface with simulated data.
+
+**Overview (概览).** Compare decisions recorded in both modes with approvals, escalations and denials that actually took effect in enforce mode.
+
+![Overview with decision totals, a 14-day activity chart, enforce-mode outcomes and a per-stage breakdown](imgs/image-2.png)
+
+**Decision log (决策记录).** In the release-notes demo, deleting the only copy of the notes scored 0.96 for irreversibility and 0.08 for task fit. Expand the denied call to inspect its evidence.
+
+![Three calls in the release-draft session with the denied deletion expanded to show its scores, model and call ID](imgs/image-3.png)
+
+**Threshold calibration (阈值校准).** Replay one model’s records to review a proposed change from 0.80 to 0.85. The operator can apply the change or keep collecting samples.
+
+![Calibration report with a model selector, a guard threshold suggestion and a candidate tool for one-time preapproval](imgs/image-4.png)
+
+**Settings (设置).** Select a provider, manage its credentials and test single-choice, probability and scoring responses before enabling the guard.
+
+![OpenRouter connection settings with three passing protocol checks, capability status and the preapproval allowlist](imgs/image-5.png)
 
 **What it does, in one breath:** before a tool call runs, Jev classifies its risk, irreversibility, task-fit, and injection-suspicion in one ~$0.00002 request — confident high-risk calls get denied, medium ones escalate to a human, and clearly-granted reversible ones stop wasting your clicks on approval dialogs. And when an `@session` snapshot gets injected, Jev scores every message's value for the citing task so the **error traceback survives the byte budget instead of the oldest small talk**. Every doubt, every timeout, every missing key degrades to stock dsh behavior. Nothing to configure away, nothing that can widen a permission.
 
@@ -201,6 +222,21 @@ See `scripts/shadow-fixtures.example.json` for the fixture format. For `guard`, 
 Keyword search stays in DSH. With `--semantic`, the configured decision provider receives the intent and bounded titles and excerpts for up to 12 candidates. Timeouts, provider failures, or near-tied scores preserve keyword order. Reranking latency and spend appear in Jev's stats and decision log.
 
 ## Development
+
+### Develop against local DSH Web
+
+From the repository root, link the checkout into the Web profile and watch both bundles.
+
+```sh
+npm ci
+npm run build
+dsh plugin --profile web add "$PWD"
+npm run dev:web
+```
+
+Keep the watcher running and start `dsh --profile web` in a second terminal. Open the login URL it prints and select **Jev 决策** in the sidebar. An existing Web instance can also use the link. Restart it once if the sidebar entry is missing after the initial link. With an npx-installed host, substitute `npx @deepseek-ai/dsh@0.4.0-rc.1` for `dsh`.
+
+DSH mounts the host modules through the package's Cordis patch and loads `lib/client.js` through the `./client` export. The panel reads its host's `/api/jev-interceptor/*` endpoints. Refresh the Web page to pick up rebuilt browser code. Hosts with client HMR enabled may also update automatically. For server-side reloads, append the absolute path of this checkout's `lib` directory to `hmr.config.root` in the Web profile's `cordis.patch.yml`. Restart Web if the host reports a restart is required. Subsequent edits use the local link without publishing or reinstalling. Use `npm run preview:ui` for the standalone fixture-backed view.
 
 ```sh
 npm install --legacy-peer-deps   # devDeps pin a current dsh API generation

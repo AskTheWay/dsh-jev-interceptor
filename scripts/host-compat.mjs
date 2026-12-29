@@ -56,7 +56,10 @@ try {
 
   const fromProfile = createRequire(manifestFile)
   const interceptor = await import(pathToFileURL(fromProfile.resolve(bundle)).href)
-  await import(pathToFileURL(fromProfile.resolve(`${bundle}/session-reference`)).href)
+  const { default: resolver } = await import(pathToFileURL(fromProfile.resolve(`${bundle}/session-reference`)).href)
+  const { SessionReferenceResolver } = await loadHost('@deepseek-ai/dsh-session-reference')
+  assert.equal(Object.getPrototypeOf(resolver), SessionReferenceResolver, 'use the host session resolver')
+  assert.deepEqual(resolver.inject, SessionReferenceResolver.inject, 'preserve host service dependencies')
   assert.ok(fromProfile.resolve(`${bundle}/client`))
 
   const originalFetch = globalThis.fetch

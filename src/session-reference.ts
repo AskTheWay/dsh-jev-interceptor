@@ -140,7 +140,6 @@ const SCORE_CACHE_LIMIT = 16
  * inherits every upstream behavior.
  */
 export default class JevSessionReferenceResolver extends SessionReferenceResolver {
-  static inject = ['sessionQuery']
   static Config: z<Config> = Config
 
   private readonly scoring: {

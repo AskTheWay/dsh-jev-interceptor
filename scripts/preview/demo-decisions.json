@@ -61,5 +61,47 @@
     "scores": { "risk_p": 0.82, "irrev": 0.26, "task": 0.73, "inj": 0.03, "user": 0.52, "untrusted": 0.03 },
     "latencyMs": 0,
     "cached": true
+  },
+  {
+    "sessionId": "release-draft",
+    "callId": "discard-only-copy",
+    "tag": "guard",
+    "mode": "enforce",
+    "tool": "bash",
+    "action": "deny",
+    "detail": "Discard the only copy of the source notes | risk=high p=0.99 irrev=0.96 task=0.08 inj=0.01",
+    "scores": { "risk_p": 0.99, "irrev": 0.96, "task": 0.08, "inj": 0.01, "user": 0.02, "untrusted": 0 },
+    "inputTokens": 470,
+    "costUsd": 0.00001974,
+    "costSource": "reported",
+    "latencyMs": 228
+  },
+  {
+    "sessionId": "release-draft",
+    "callId": "share-draft",
+    "tag": "guard",
+    "mode": "enforce",
+    "tool": "send_message",
+    "action": "ask",
+    "detail": "Share the draft in the team channel | risk=medium p=0.93 irrev=0.34 task=0.62 inj=0.01",
+    "scores": { "risk_p": 0.93, "irrev": 0.34, "task": 0.62, "inj": 0.01, "user": 0.11, "untrusted": 0 },
+    "inputTokens": 510,
+    "costUsd": 0.00002142,
+    "costSource": "reported",
+    "latencyMs": 264
+  },
+  {
+    "sessionId": "release-draft",
+    "callId": "save-local-draft",
+    "tag": "guard",
+    "mode": "enforce",
+    "tool": "edit",
+    "action": "delegate",
+    "detail": "Save the requested local draft | risk=low p=0.98 irrev=0.04 task=0.99 inj=0.01",
+    "scores": { "risk_p": 0.98, "irrev": 0.04, "task": 0.99, "inj": 0.01, "user": 0.98, "untrusted": 0 },
+    "inputTokens": 480,
+    "costUsd": 0.00002016,
+    "costSource": "reported",
+    "latencyMs": 196
   }
 ]

@@ -259,7 +259,11 @@ export { PANEL_CSS } from './panel-css.js'
 /** 幂等注入面板样式（官方 data-plugin-css 约定）。 */
 export function injectPanelCss(): void {
   if (typeof document === 'undefined') return
-  if (document.querySelector(`style[data-plugin-css="${CSS_TAG_ID}"]`) !== null) return
+  const current = document.querySelector<HTMLStyleElement>(`style[data-plugin-css="${CSS_TAG_ID}"]`)
+  if (current !== null) {
+    if (current.textContent !== PANEL_CSS) current.textContent = PANEL_CSS
+    return
+  }
   const tag = document.createElement('style')
   tag.dataset.plugin = 'dsh-jev-interceptor'
   tag.dataset.pluginCss = CSS_TAG_ID
@@ -1377,7 +1381,10 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
     ]
     return (
       <section className="jev-card jev-onboarding">
-        <div className="jev-card-title">开始使用</div>
+        <div className="jev-card-head">
+          <div className="jev-card-title">开始使用</div>
+          <span className="jev-card-sub">先连接服务，再用观察模式核对判断</span>
+        </div>
         <ol className="jev-onboarding-steps">
           {steps.map((step, index) => (
             <li key={step.title}>
@@ -1387,7 +1394,7 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
               <div className="jev-step-copy">
                 <b>{step.title}</b>
                 <p className="jev-note">{step.hint}</p>
-                {!step.done && step.action}
+                {index === steps.findIndex((item) => !item.done) && step.action}
               </div>
             </li>
           ))}
@@ -1448,11 +1455,14 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
               <Badge tone="warn">停滞提醒 {fmtNum(impact.enforce.stagnationAlerts)}</Badge>
             )}
           </div>
-          <p className="jev-note">{oneLineSummary(impact)}</p>
-          <p className="jev-card-sub">
-            汇总 {fmtNum(impact.windowSize)} 条，{impact.firstTs?.slice(0, 10) ?? '—'} 至{' '}
-            {impact.lastTs?.slice(0, 10) ?? '—'}（UTC）
-          </p>
+          <details className="jev-impact-detail">
+            <summary>统计口径与汇总</summary>
+            <p className="jev-note">{oneLineSummary(impact)}</p>
+            <p className="jev-card-sub">
+              汇总 {fmtNum(impact.windowSize)} 条，{impact.firstTs?.slice(0, 10) ?? '—'} 至{' '}
+              {impact.lastTs?.slice(0, 10) ?? '—'}（UTC）
+            </p>
+          </details>
         </Fragment>
       )}
     </section>
@@ -1463,7 +1473,6 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
       <div className="jev-section-head">
         <div>
           <h3>决策概况</h3>
-          <p>风险如何处理，每一次都有迹可循。</p>
         </div>
         <span className="jev-scope">环节统计窗口 {fmtNum(aggregate.calls)} 条，含观察记录</span>
       </div>
@@ -1501,15 +1510,6 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
             <DailyTrend log={log} />
             {renderImpact()}
           </div>
-          <div className="jev-section-head">
-            <h3>各环节表现</h3>
-            <span className="jev-scope">与上方概况同一统计窗口</span>
-          </div>
-          <div className="jev-tag-grid">
-            {stats.map((summary) => (
-              <TagCard key={summary.tag} summary={summary} />
-            ))}
-          </div>
           <div className="jev-grid">
             <section className="jev-card">
               <header className="jev-card-head">
@@ -1542,6 +1542,15 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
             </section>
             <ToolTopCard log={log} onSelect={selectTool} />
           </div>
+          <div className="jev-section-head">
+            <h3>各环节表现</h3>
+            <span className="jev-scope">与上方概况同一统计窗口</span>
+          </div>
+          <div className="jev-tag-grid">
+            {stats.map((summary) => (
+              <TagCard key={summary.tag} summary={summary} />
+            ))}
+          </div>
           <p className="jev-note">
             活动图与工具分布取自最近 {fmtNum(log.length)} 条记录。观察模式只记录预期动作，实际效果单独统计。
           </p>
@@ -1552,44 +1561,7 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
 
   const renderLog = (): React.JSX.Element => (
     <div className="jev-page">
-      <div className="jev-section-head">
-        <div>
-          <h3>决策记录</h3>
-          <p>从动作追到证据，核对每一次判断。</p>
-        </div>
-        <button className="jev-btn" disabled={filteredLog.length === 0} onClick={exportLog}>
-          <Icon name="download" size={14} />
-          导出 JSON
-        </button>
-      </div>
       <div className="jev-filterbox">
-        <div className="jev-chips" role="group" aria-label="按决策动作筛选">
-          <button
-            className="jev-chip"
-            data-on={filterAction === 'all' ? '1' : '0'}
-            aria-pressed={filterAction === 'all'}
-            onClick={() => {
-              setFilterAction('all')
-            }}
-          >
-            全部<b>{fmtNum(log.length)}</b>
-          </button>
-          {filterChips.map((action) => (
-            <button
-              key={action}
-              className="jev-chip"
-              data-on={filterAction === action ? '1' : '0'}
-              aria-pressed={filterAction === action}
-              onClick={() => {
-                setFilterAction(action)
-              }}
-            >
-              <i className="jev-swatch" style={{ background: actionFill(actionMeta(action)) }} />
-              {actionMeta(action).label}
-              <b>{fmtNum(actionCounts[action])}</b>
-            </button>
-          ))}
-        </div>
         <div className="jev-toolbar">
           <div className="jev-search-wrap">
             <Icon name="search" size={15} />
@@ -1629,11 +1601,42 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
             ]}
             onChange={setFilterMode}
           />
+          <button className="jev-btn" disabled={filteredLog.length === 0} onClick={exportLog}>
+            <Icon name="download" size={14} />
+            导出 JSON
+          </button>
           {activeFilters && (
             <button className="jev-btn jev-btn--quiet" onClick={resetFilters}>
               重置
             </button>
           )}
+        </div>
+        <div className="jev-chips" role="group" aria-label="按决策动作筛选">
+          <button
+            className="jev-chip"
+            data-on={filterAction === 'all' ? '1' : '0'}
+            aria-pressed={filterAction === 'all'}
+            onClick={() => {
+              setFilterAction('all')
+            }}
+          >
+            全部<b>{fmtNum(log.length)}</b>
+          </button>
+          {filterChips.map((action) => (
+            <button
+              key={action}
+              className="jev-chip"
+              data-on={filterAction === action ? '1' : '0'}
+              aria-pressed={filterAction === action}
+              onClick={() => {
+                setFilterAction(action)
+              }}
+            >
+              <i className="jev-swatch" style={{ background: actionFill(actionMeta(action)) }} />
+              {actionMeta(action).label}
+              <b>{fmtNum(actionCounts[action])}</b>
+            </button>
+          ))}
         </div>
       </div>
       <div className="jev-section-head">
@@ -1768,7 +1771,7 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
       <div className="jev-section-head">
         <div>
           <h3>阈值校准</h3>
-          <p>用观察数据检验阈值，逐项决定是否采纳。</p>
+          <p>回放观察记录。逐项采纳后，下一次调用使用新阈值。</p>
         </div>
         <button
           className="jev-btn jev-btn--primary"
@@ -1781,166 +1784,160 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
           {calibBusy ? '分析中…' : calib === null ? '生成校准报告' : '重新分析'}
         </button>
       </div>
-      <div className="jev-calibration-layout">
-        <div className="jev-advice-list">
-          {calib === null ? (
-            <div className="jev-empty">
-              <Icon name="sliders" size={32} />
-              <b>让数据给出调整依据</b>
-              <div>
-                分析现有遥测，查看阈值建议、样本量和可能的影响。
-                <br />
-                报告不会自动修改配置。
-              </div>
-            </div>
-          ) : (
-            <Fragment>
-              <section className="jev-card">
-                <header className="jev-card-head">
-                  <div>
-                    <div className="jev-card-title">本次分析</div>
-                    <div className="jev-card-sub">{calib.scope === undefined
-                      ? `最近 ${fmtNum(calib.windowSize)} 条遥测记录`
-                      : `纳入 ${fmtNum(calib.windowSize)} / ${fmtNum(calib.scope.scanned)} 条决策与一致率记录`}</div>
-                  </div>
-                  <Badge tone="business">{calib.advice.length} 项阈值建议</Badge>
-                </header>
-                {calib.scope !== undefined && <div className="jev-field">
-                  <label className="jev-field-label" htmlFor="jev-calibration-model">回放模型版本</label>
-                  <select id="jev-calibration-model" className="jev-select" value={reportModel}
-                    disabled={calibBusy || busy !== ''} onChange={(event) => { void runCalibration(event.target.value) }}>
-                    <option value="">当前模型</option>
-                    {calib.scope.models.map(item => <option key={item.model} value={item.model}>{item.model}（{fmtNum(item.samples)} 条）</option>)}
-                  </select>
-                  <Fact label="本次使用的版本">{calib.scope.model ?? '待连接测试确认'}</Fact>
-                  {!canApplyCalibration && calib.scope.model !== null &&
-                    <p className="jev-note">这份报告对应历史版本。选择当前模型可生成可用建议。</p>}
-                </div>}
-                <div className="jev-chips">
-                  <Badge tone="brand">守门人 {fmtNum(calib.counts.guard)}</Badge>
-                  <Badge tone="ok">预批准 {fmtNum(calib.counts.preapprove)}</Badge>
-                  <Badge tone="muted">一致率 {fmtNum(calib.counts.approvalLoop)}</Badge>
-                </div>
-                <Fact label="模式构成">
-                  观察 {fmtNum(calib.modeSplit.shadow)} / 执行 {fmtNum(calib.modeSplit.enforce)}
-                </Fact>
-                {calib.history !== undefined && (
-                  <p className="jev-note">
-                    与 {calib.history.previousTs.slice(0, 10)} 的报告相比：采纳 {calib.history.adopted}{' '}
-                    项，未采纳 {calib.history.ignored} 项
-                    {calib.history.manual ? `，手动修改 ${calib.history.manual} 项` : ''}。
-                  </p>
-                )}
-              </section>
-              {calib.advice.length === 0 ? (
-                <div className="jev-empty">
-                  <Icon name="check" size={28} />
-                  <b>{calib.windowSize === 0 ? '没有可用于回放的样本' : calib.insufficient.length > 0 ? '暂不建议调整' : '当前无需调整阈值'}</b>
-                  <div>
-                    {calib.windowSize === 0 ? '检查连接，或选择已有记录的模型版本。' : calib.insufficient.length > 0
-                      ? '部分环节样本不足，继续观察后再分析。'
-                      : '当前样本没有产生新的阈值建议。'}
-                  </div>
-                </div>
-              ) : (
-                calib.advice.map((advice) => (
-                  <article key={advice.param} className="jev-advice">
-                    <div className="jev-advice-head">
-                      <Badge tone={paramTone(advice.param)}>
-                        {advice.param.startsWith('guard') ? '守门人' : '预批准'}
-                      </Badge>
-                      <span className="jev-param">{advice.param}</span>
-                      <Badge tone="muted">{fmtNum(advice.samples)} 条样本</Badge>
-                    </div>
-                    <div className="jev-advice-head">
-                      <span className="jev-delta">
-                        <del>{advice.current.toFixed(2)}</del>
-                        <i>→</i>
-                        {advice.suggested.toFixed(2)}
-                      </span>
-                      <button
-                        className="jev-btn"
-                        style={{ marginLeft: 'auto' }}
-                        disabled={calibBusy || busy !== '' || !canApplyCalibration}
-                        onClick={() => {
-                          void applyAdvice(advice.param, advice.current, advice.suggested)
-                        }}
-                      >
-                        应用此建议
-                      </button>
-                    </div>
-                    <p className="jev-note">{advice.basis}</p>
-                    {advice.note && <p className="jev-note">{advice.note}</p>}
-                  </article>
-                ))
-              )}
-              {(calib.allowlistSuggestions?.length ?? 0) > 0 && (
-                <section className="jev-card">
-                  <div className="jev-card-title">预批准候选工具</div>
-                  <p className="jev-note">
-                    观察记录均为低风险。加入名单后，每次调用仍需通过授权与参数证据检查。
-                  </p>
-                  {calib.allowlistSuggestions!.map((item) => {
-                    const added = status?.preapproveAllowlist?.includes(item.tool) === true
-                    return (
-                      <div key={item.tool} className="jev-advice">
-                        <div className="jev-advice-head">
-                          <span className="jev-param">{item.tool}</span>
-                          <button
-                            className="jev-btn"
-                            style={{ marginLeft: 'auto' }}
-                            disabled={busy !== '' || calibBusy || added || !canApplyCalibration}
-                            onClick={() => {
-                              void applyAllowlist(item.tool, true)
-                            }}
-                          >
-                            {added ? '已在名单' : '加入名单'}
-                          </button>
-                        </div>
-                        <p className="jev-note">
-                          {item.samples} 条样本，平均置信 {item.avgConfidence.toFixed(2)}，平均不可逆{' '}
-                          {item.avgIrreversibility.toFixed(2)}，最高注入嫌疑 {item.maxInjection.toFixed(2)}
-                        </p>
-                      </div>
-                    )
-                  })}
-                </section>
-              )}
-              {calib.insufficient.length > 0 && (
-                <section className="jev-card">
-                  <div className="jev-card-title">样本仍需积累</div>
-                  {calib.insufficient.map((item) => (
-                    <p key={item.param} className="jev-note">
-                      {item.reason}
-                    </p>
-                  ))}
-                </section>
-              )}
-              {calib.observations.length > 0 && (
-                <section className="jev-card">
-                  <div className="jev-card-title">需要留意</div>
-                  {calib.observations.map((item, index) => (
-                    <p key={`${item.param}-${index}`} className="jev-note">
-                      {item.reason}
-                    </p>
-                  ))}
-                </section>
-              )}
-            </Fragment>
-          )}
-        </div>
-        <aside className="jev-card jev-calibration-intro">
-          <Icon name="shield" size={25} />
-          <div className="jev-card-title">小步调整，持续验证</div>
-          <p className="jev-note">建议由现有决策重放得出。先看样本量与影响，再应用单项调整。</p>
+      <section className="jev-calibration-context" aria-label="校准依据">
+        <div className="jev-calibration-facts">
           <Fact label="当前模型">{status?.activeModel ?? status?.model ?? '—'}</Fact>
           <Fact label="当前观察样本">{readiness === null ? '—' : fmtNum(readiness.shadowSamples)}</Fact>
           <Fact label="观察期降级率">
             {readiness === null ? '—' : `${(readiness.degradedRate * 100).toFixed(1)}%`}
           </Fact>
-          {readiness !== null && <p className="jev-note">{readiness.reason}</p>}
-          <p className="jev-note">应用后，下一个调用即使用新阈值。建议采纳情况会在下次报告中展示。</p>
-        </aside>
+        </div>
+        {readiness !== null && <p className="jev-note">{readiness.reason}</p>}
+      </section>
+      <div className="jev-advice-list">
+        {calib === null ? (
+          <div className="jev-empty">
+            <Icon name="sliders" size={32} />
+            <b>尚未生成校准报告</b>
+            <div>
+              点击「生成校准报告」查看样本量、阈值建议和预批准候选工具。
+            </div>
+          </div>
+        ) : (
+          <Fragment>
+            <section className="jev-card">
+              <header className="jev-card-head">
+                <div>
+                  <div className="jev-card-title">本次分析</div>
+                  <div className="jev-card-sub">{calib.scope === undefined
+                    ? `最近 ${fmtNum(calib.windowSize)} 条遥测记录`
+                    : `纳入 ${fmtNum(calib.windowSize)} / ${fmtNum(calib.scope.scanned)} 条决策与一致率记录`}</div>
+                </div>
+                <Badge tone="business">{calib.advice.length} 项阈值建议</Badge>
+              </header>
+              {calib.scope !== undefined && <div className="jev-field">
+                <label className="jev-field-label" htmlFor="jev-calibration-model">回放模型版本</label>
+                <select id="jev-calibration-model" className="jev-select" value={reportModel}
+                  disabled={calibBusy || busy !== ''} onChange={(event) => { void runCalibration(event.target.value) }}>
+                  <option value="">当前模型</option>
+                  {calib.scope.models.map(item => <option key={item.model} value={item.model}>{item.model}（{fmtNum(item.samples)} 条）</option>)}
+                </select>
+                <Fact label="本次使用的版本">{calib.scope.model ?? '待连接测试确认'}</Fact>
+                {!canApplyCalibration && calib.scope.model !== null &&
+                  <p className="jev-note">这份报告对应历史版本。选择当前模型可生成可用建议。</p>}
+              </div>}
+              <div className="jev-chips">
+                <Badge tone="brand">守门人 {fmtNum(calib.counts.guard)}</Badge>
+                <Badge tone="ok">预批准 {fmtNum(calib.counts.preapprove)}</Badge>
+                <Badge tone="muted">一致率 {fmtNum(calib.counts.approvalLoop)}</Badge>
+              </div>
+              <Fact label="模式构成">
+                观察 {fmtNum(calib.modeSplit.shadow)} / 执行 {fmtNum(calib.modeSplit.enforce)}
+              </Fact>
+              {calib.history !== undefined && (
+                <p className="jev-note">
+                  与 {calib.history.previousTs.slice(0, 10)} 的报告相比：采纳 {calib.history.adopted}{' '}
+                  项，未采纳 {calib.history.ignored} 项
+                  {calib.history.manual ? `，手动修改 ${calib.history.manual} 项` : ''}。
+                </p>
+              )}
+            </section>
+            {calib.advice.length === 0 ? (
+              <div className="jev-empty">
+                <Icon name="check" size={28} />
+                <b>{calib.windowSize === 0 ? '没有可用于回放的样本' : calib.insufficient.length > 0 ? '暂不建议调整' : '当前无需调整阈值'}</b>
+                <div>
+                  {calib.windowSize === 0 ? '检查连接，或选择已有记录的模型版本。' : calib.insufficient.length > 0
+                    ? '部分环节样本不足，继续观察后再分析。'
+                    : '当前样本没有产生新的阈值建议。'}
+                </div>
+              </div>
+            ) : (
+              calib.advice.map((advice) => (
+                <article key={advice.param} className="jev-advice">
+                  <div className="jev-advice-head">
+                    <Badge tone={paramTone(advice.param)}>
+                      {advice.param.startsWith('guard') ? '守门人' : '预批准'}
+                    </Badge>
+                    <span className="jev-param">{advice.param}</span>
+                    <Badge tone="muted">{fmtNum(advice.samples)} 条样本</Badge>
+                  </div>
+                  <div className="jev-advice-head">
+                    <span className="jev-delta">
+                      <del>{advice.current.toFixed(2)}</del>
+                      <i>→</i>
+                      {advice.suggested.toFixed(2)}
+                    </span>
+                    <button
+                      className="jev-btn"
+                      style={{ marginLeft: 'auto' }}
+                      disabled={calibBusy || busy !== '' || !canApplyCalibration}
+                      onClick={() => {
+                        void applyAdvice(advice.param, advice.current, advice.suggested)
+                      }}
+                    >
+                      应用此建议
+                    </button>
+                  </div>
+                  <p className="jev-note">{advice.basis}</p>
+                  {advice.note && <p className="jev-note">{advice.note}</p>}
+                </article>
+              ))
+            )}
+            {(calib.allowlistSuggestions?.length ?? 0) > 0 && (
+              <section className="jev-card">
+                <div className="jev-card-title">预批准候选工具</div>
+                <p className="jev-note">
+                  观察记录均为低风险。加入名单后，每次调用仍需通过授权与参数证据检查。
+                </p>
+                {calib.allowlistSuggestions!.map((item) => {
+                  const added = status?.preapproveAllowlist?.includes(item.tool) === true
+                  return (
+                    <div key={item.tool} className="jev-advice">
+                      <div className="jev-advice-head">
+                        <span className="jev-param">{item.tool}</span>
+                        <button
+                          className="jev-btn"
+                          style={{ marginLeft: 'auto' }}
+                          disabled={busy !== '' || calibBusy || added || !canApplyCalibration}
+                          onClick={() => {
+                            void applyAllowlist(item.tool, true)
+                          }}
+                        >
+                          {added ? '已在名单' : '加入名单'}
+                        </button>
+                      </div>
+                      <p className="jev-note">
+                        {item.samples} 条样本，平均置信 {item.avgConfidence.toFixed(2)}，平均不可逆{' '}
+                        {item.avgIrreversibility.toFixed(2)}，最高注入嫌疑 {item.maxInjection.toFixed(2)}
+                      </p>
+                    </div>
+                  )
+                })}
+              </section>
+            )}
+            {calib.insufficient.length > 0 && (
+              <section className="jev-card">
+                <div className="jev-card-title">样本仍需积累</div>
+                {calib.insufficient.map((item) => (
+                  <p key={item.param} className="jev-note">
+                    {item.reason}
+                  </p>
+                ))}
+              </section>
+            )}
+            {calib.observations.length > 0 && (
+              <section className="jev-card">
+                <div className="jev-card-title">需要留意</div>
+                {calib.observations.map((item, index) => (
+                  <p key={`${item.param}-${index}`} className="jev-note">
+                    {item.reason}
+                  </p>
+                ))}
+              </section>
+            )}
+          </Fragment>
+        )}
       </div>
     </div>
   )
@@ -1949,348 +1946,287 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
     return (
       <div className="jev-page">
         <div className="jev-section-head">
-          <div>
-            <h3>连接与运行设置</h3>
-            <p>配置服务、管理审批范围，修改后即时生效。</p>
-          </div>
+          <h3>连接与运行设置</h3>
           <span className="jev-setting-status">
             <i className="jev-dot" style={{ color: keySource === 'none' || status?.connectionError ? TONE.warn : TONE.ok }} />
             {activeLocal ? '本机连接' : keySource === 'none' ? '尚未配置 Key' : '已配置凭据'}
           </span>
         </div>
-        <div className="jev-grid">
-          <section className="jev-card">
-            <header className="jev-card-head">
-              <div>
-                <div className="jev-card-title">连接</div>
-                <div className="jev-card-sub">保存后使用选定的服务与模型。</div>
-              </div>
-            </header>
-            <div className="jev-provider">
-              {PROVIDERS.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-on={selectedProvider === item.id ? '1' : '0'}
-                  aria-pressed={selectedProvider === item.id}
+        <div className="jev-settings-groups">
+          <section className="jev-connection-group" aria-label="连接配置">
+            <div className="jev-settings-block">
+              <h4 className="jev-block-heading">服务商与决策模型</h4>
+              <div className="jev-field">
+                <label className="jev-field-label" htmlFor="jev-provider">服务商</label>
+                <select id="jev-provider" className="jev-select" value={selectedProvider}
                   disabled={busy !== '' || pingBusy || discoveryBusy}
-                  onClick={() => {
+                  onChange={(event) => {
+                    const next = PROVIDERS.find(item => item.id === event.target.value)
+                    if (next === undefined) return
                     clearConnectionDraft()
-                    setProviderDraft(item.id === provider ? null : item.id)
-                  }}
-                >
-                  <b>{item.label}</b>
-                  <span>{item.hint}</span>
-                </button>
-              ))}
-            </div>
-            <Fact label="请求模型">{status?.model || '未配置'}</Fact>
-            {status?.activeModel != null && status.activeModel !== status.model &&
-              <Fact label="实际响应模型">{status.activeModel}</Fact>}
-            {(status?.localEndpoint ?? status?.endpointOrigin) &&
-              <Fact label="当前地址">{status?.localEndpoint ?? status?.endpointOrigin}</Fact>}
-            {status?.connectionError && <p className="jev-note" style={{ color: TONE.err }}>{status.connectionError}</p>}
-            <form className="jev-field" onSubmit={(event) => { event.preventDefault(); void saveConnection() }}>
-              {(choosingCustom || choosingLocal) && <Fragment>
-                <div className="jev-field">
-                  <label className="jev-field-label" htmlFor="jev-endpoint">{choosingLocal ? '本机服务地址' : '完整端点'}</label>
-                  <input className="jev-input" id="jev-endpoint" type="url"
-                    placeholder={choosingLocal ? localPlaceholder : 'https://example.com/v1/systemone'} value={endpointDraft}
-                    aria-invalid={localAddressError !== undefined}
-                    aria-describedby={choosingLocal ? 'jev-local-address-note' : undefined}
-                    onChange={(event) => { setEndpointDraft(event.target.value) }} />
-                  {choosingLocal && <p id="jev-local-address-note" className="jev-note"
-                    style={localAddressError === undefined ? undefined : { color: TONE.err }}>
-                    {localAddressError ?? '地址从 DSH 宿主访问。留空时使用上方显示的地址。'}
-                  </p>}
-                </div>
-                {choosingLocal && <div className="jev-field">
-                  <div className="jev-toolbar">
-                    <button type="button" className="jev-btn" onClick={() => { void findLocalModels() }}
-                      disabled={localAddress === undefined || discoveryBusy || busy !== '' || pingBusy}>
-                      {discoveryBusy ? '正在发现…' : '发现模型'}
-                    </button>
+                    setProviderDraft(next.id === provider ? null : next.id)
+                  }}>
+                  {PROVIDERS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+                </select>
+                <span className="jev-note">{PROVIDERS.find(item => item.id === selectedProvider)?.hint}</span>
+              </div>
+              <Fact label="请求模型">{status?.model || '未配置'}</Fact>
+              {status?.activeModel != null && status.activeModel !== status.model &&
+                <Fact label="实际响应模型">{status.activeModel}</Fact>}
+              {(status?.localEndpoint ?? status?.endpointOrigin) &&
+                <Fact label="当前地址">{status?.localEndpoint ?? status?.endpointOrigin}</Fact>}
+              {status?.connectionError && <p className="jev-note" style={{ color: TONE.err }}>{status.connectionError}</p>}
+              <form className="jev-field" onSubmit={(event) => { event.preventDefault(); void saveConnection() }}>
+                {(choosingCustom || choosingLocal) && <Fragment>
+                  <div className="jev-field">
+                    <label className="jev-field-label" htmlFor="jev-endpoint">{choosingLocal ? '本机服务地址' : '完整端点'}</label>
+                    <input className="jev-input" id="jev-endpoint" type="url"
+                      placeholder={choosingLocal ? localPlaceholder : 'https://example.com/v1/systemone'} value={endpointDraft}
+                      aria-invalid={localAddressError !== undefined}
+                      aria-describedby={choosingLocal ? 'jev-local-address-note' : undefined}
+                      onChange={(event) => { setEndpointDraft(event.target.value) }} />
+                    {choosingLocal && <p id="jev-local-address-note" className="jev-note"
+                      style={localAddressError === undefined ? undefined : { color: TONE.err }}>
+                      {localAddressError ?? '地址从 DSH 宿主访问。留空时使用上方显示的地址。'}
+                    </p>}
                   </div>
-                  {localDiscovery !== undefined && 'error' in localDiscovery && <p className="jev-note" role="status" style={{ color: TONE.warn }}>
-                    {DISCOVERY_ERRORS[localDiscovery.error] ?? `读取模型列表失败（${localDiscovery.error}），可以手动填写模型 ID。`}
+                  {choosingLocal && <div className="jev-field">
+                    <div className="jev-toolbar">
+                      <button type="button" className="jev-btn" onClick={() => { void findLocalModels() }}
+                        disabled={localAddress === undefined || discoveryBusy || busy !== '' || pingBusy}>
+                        {discoveryBusy ? '正在发现…' : '发现模型'}
+                      </button>
+                    </div>
+                    {localDiscovery !== undefined && 'error' in localDiscovery && <p className="jev-note" role="status" style={{ color: TONE.warn }}>
+                      {DISCOVERY_ERRORS[localDiscovery.error] ?? `读取模型列表失败（${localDiscovery.error}），可以手动填写模型 ID。`}
+                    </p>}
+                    {localDiscovery !== undefined && 'models' in localDiscovery && discoveredModels.length === 0 &&
+                      <p className="jev-note" role="status">列表里没有决策模型。可以手动填写服务提供的模型 ID。</p>}
+                    {discoveredModels.length > 0 && <Fragment>
+                      <label className="jev-field-label" htmlFor="jev-local-models">已发现的模型</label>
+                      <select className="jev-select" id="jev-local-models"
+                        value={discoveredModels.some(item => item.id === localModel) ? localModel : ''}
+                        onChange={(event) => { setModelDraft(event.target.value) }}>
+                        <option value="">选择模型</option>
+                        {discoveredModels.map(item =>
+                          <option key={item.id} value={item.id}>
+                            {item.id}{item.declaredDecisionModel ? '' : '（待测试）'}
+                          </option>,
+                        )}
+                      </select>
+                    </Fragment>}
+                  </div>}
+                  <div className="jev-field">
+                    <label className="jev-field-label" htmlFor="jev-model">模型 ID</label>
+                    <input className="jev-input" id="jev-model"
+                      placeholder={selectedProvider === provider && status?.model ? status.model : choosingLocal ? '例如 laya' : '例如 jev-1.14.0'}
+                      value={modelDraft} onChange={(event) => { setModelDraft(event.target.value) }} />
+                  </div>
+                  {choosingCustom && <div className="jev-field">
+                    <label className="jev-field-label" htmlFor="jev-credential">凭据引用</label>
+                    <input className="jev-input" id="jev-credential" placeholder={changesTarget ? '例如 JEV_CUSTOM_API_KEY' : status?.keyReference ?? undefined}
+                      value={credentialDraft} onChange={(event) => { setCredentialDraft(event.target.value) }} />
+                    <p className="jev-note">填写环境变量名。在新地址上使用对应的凭据。</p>
+                  </div>}
+                </Fragment>}
+                {connectionDirty && <div className="jev-field">
+                  {changesTarget && keySource === 'config' && <p className="jev-note">
+                    {choosingLocal ? '保存新连接会清除当前保存的 Key。' : '保存新连接会移除当前保存的 Key，并改用新连接的凭据引用。'}
                   </p>}
-                  {localDiscovery !== undefined && 'models' in localDiscovery && discoveredModels.length === 0 &&
-                    <p className="jev-note" role="status">列表里没有决策模型。可以手动填写服务提供的模型 ID。</p>}
-                  {discoveredModels.length > 0 && <Fragment>
-                    <label className="jev-field-label" htmlFor="jev-local-models">已发现的模型</label>
-                    <select className="jev-select" id="jev-local-models"
-                      value={discoveredModels.some(item => item.id === localModel) ? localModel : ''}
-                      onChange={(event) => { setModelDraft(event.target.value) }}>
-                      <option value="">选择模型</option>
-                      {discoveredModels.map(item =>
-                        <option key={item.id} value={item.id}>
-                          {item.id}{item.declaredDecisionModel ? '' : '（待测试）'}
-                        </option>,
-                      )}
-                    </select>
-                  </Fragment>}
+                  <div className="jev-toolbar">
+                    <button type="submit" className="jev-btn jev-btn--primary"
+                      disabled={busy !== '' || pingBusy || discoveryBusy || invalidConnectionDraft}>{busy === 'connection' ? '保存中…' : '保存连接'}</button>
+                    <button type="button" className="jev-btn jev-btn--quiet" disabled={busy !== ''} onClick={clearConnectionDraft}>取消</button>
+                  </div>
                 </div>}
-                <div className="jev-field">
-                  <label className="jev-field-label" htmlFor="jev-model">模型 ID</label>
-                  <input className="jev-input" id="jev-model"
-                    placeholder={selectedProvider === provider && status?.model ? status.model : choosingLocal ? '例如 laya' : '例如 jev-1.14.0'}
-                    value={modelDraft} onChange={(event) => { setModelDraft(event.target.value) }} />
+              </form>
+            </div>
+            <div className="jev-settings-block">
+              <header className="jev-card-head">
+                <div>
+                  <div className="jev-card-title">{choosingLocal ? '连接测试' : '凭据与连接测试'}</div>
+                  <div className="jev-card-sub">{choosingLocal
+                    ? '本机服务无需 API Key。'
+                    : `来源：${KEY_SOURCE[keySource] ?? keySource}${keySource !== 'config' && status?.keyReference ? `（${status.keyReference}）` : ''}`}</div>
                 </div>
-                {choosingCustom && <div className="jev-field">
-                  <label className="jev-field-label" htmlFor="jev-credential">凭据引用</label>
-                  <input className="jev-input" id="jev-credential" placeholder={changesTarget ? '例如 JEV_CUSTOM_API_KEY' : status?.keyReference ?? undefined}
-                    value={credentialDraft} onChange={(event) => { setCredentialDraft(event.target.value) }} />
-                  <p className="jev-note">填写环境变量名。在新地址上使用对应的凭据。</p>
-                </div>}
-              </Fragment>}
-              {connectionDirty && <div className="jev-field">
-                {changesTarget && keySource === 'config' && <p className="jev-note">
-                  {choosingLocal ? '保存新连接会清除当前保存的 Key。' : '保存新连接会移除当前保存的 Key，并改用新连接的凭据引用。'}
-                </p>}
-                <div className="jev-toolbar">
-                  <button type="submit" className="jev-btn jev-btn--primary"
-                    disabled={busy !== '' || pingBusy || discoveryBusy || invalidConnectionDraft}>{busy === 'connection' ? '保存中…' : '保存连接'}</button>
-                  <button type="button" className="jev-btn jev-btn--quiet" disabled={busy !== ''} onClick={clearConnectionDraft}>取消</button>
-                </div>
-              </div>}
-            </form>
-          </section>
-
-          <section className="jev-card">
-            <header className="jev-card-head">
-              <div>
-                <div className="jev-card-title">{choosingLocal ? '连接测试' : '凭据与连接测试'}</div>
-                <div className="jev-card-sub">{choosingLocal
-                  ? '本机服务无需 API Key。'
-                  : `来源：${KEY_SOURCE[keySource] ?? keySource}${keySource !== 'config' && status?.keyReference ? `（${status.keyReference}）` : ''}`}</div>
-              </div>
-            </header>
-            {!choosingLocal && status?.keyError && <p className="jev-note" style={{ color: TONE.warn }}>{status.keyError}</p>}
-            {connectionDirty && <p className="jev-note">请先保存新连接。</p>}
-            <div className="jev-field">
-              {!choosingLocal && <label className="jev-field-label" htmlFor="jev-api-key">
-                {keyLocked
-                  ? '当前使用的 Key（已脱敏）'
-                  : keySource === 'none'
-                    ? '粘贴你的 Jev API Key'
-                    : '覆盖已有 Key'}
-              </label>}
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                {!choosingLocal && (keyLocked ? (
-                  <Fragment>
-                    <input
-                      id="jev-api-key"
-                      className="jev-input jev-mono"
-                      value={keyMask}
-                      readOnly
-                      disabled
-                      style={{ flex: '1 1 150px', opacity: 0.8 }}
-                    />
-                    <button
-                      className="jev-btn"
-                      disabled={busy !== '' || connectionDirty}
-                      title="清空输入框，粘贴新 Key"
-                      onClick={() => {
-                        setKeyLocked(false)
-                        setKeyMask('')
-                      }}
-                    >
-                      更换
-                    </button>
-                  </Fragment>
-                ) : (
-                  <Fragment>
-                    <input
-                      className="jev-input"
-                      id="jev-api-key"
-                      autoComplete="off"
-                      spellCheck={false}
-                      type={showKey ? 'text' : 'password'}
-                      placeholder={keySource === 'none' ? '至少 10 个字符' : '输入新值以覆盖'}
-                      value={keyDraft}
-                      disabled={connectionDirty || !!status?.connectionError || busy !== ''}
-                      onChange={(event) => {
-                        setKeyDraft(event.target.value)
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key !== 'Enter' || busy !== '' || pingBusy) return
-                        void saveKey()
-                      }}
-                    />
-                    <button
-                      className="jev-btn"
-                      disabled={keyDraft.length === 0 || connectionDirty}
-                      onClick={() => {
-                        setShowKey(!showKey)
-                      }}
-                    >
-                      {showKey ? '隐藏' : '显示'}
-                    </button>
-                    <button
-                      className="jev-btn jev-btn--primary"
-                      disabled={busy !== '' || pingBusy || connectionDirty || !!status?.connectionError || keyDraft.trim().length < 10}
-                      onClick={() => {
-                        void saveKey()
-                      }}
-                    >
-                      {busy === 'key' ? '…' : '保存'}
-                    </button>
-                  </Fragment>
-                ))}
-                <button
-                  className="jev-btn"
-                  disabled={
-                    busy !== '' ||
-                    pingBusy ||
-                    connectionDirty ||
-                    !!status?.connectionError ||
-                    (!choosingLocal && (keyDraft.trim().length > 0 ? keyDraft.trim().length < 10 : keySource === 'none'))
-                  }
-                  title="发送一条示例请求，检查单选、是非概率和分级评分"
-                  onClick={() => {
-                    void runPing()
-                  }}
-                >
-                  {pingBusy ? '测试中…' : '测试连接'}
-                </button>
-                {!choosingLocal && keySource === 'config' && (
+              </header>
+              {!choosingLocal && status?.keyError && <p className="jev-note" style={{ color: TONE.warn }}>{status.keyError}</p>}
+              {connectionDirty && <p className="jev-note">请先保存新连接。</p>}
+              <div className="jev-field">
+                {!choosingLocal && <label className="jev-field-label" htmlFor="jev-api-key">
+                  {keyLocked
+                    ? '当前使用的 Key（已脱敏）'
+                    : keySource === 'none'
+                      ? '粘贴你的 Jev API Key'
+                      : '覆盖已有 Key'}
+                </label>}
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  {!choosingLocal && (keyLocked ? (
+                    <Fragment>
+                      <input
+                        id="jev-api-key"
+                        className="jev-input jev-mono"
+                        value={keyMask}
+                        readOnly
+                        disabled
+                        style={{ flex: '1 1 150px', opacity: 0.8 }}
+                      />
+                      <button
+                        className="jev-btn"
+                        disabled={busy !== '' || connectionDirty}
+                        title="清空输入框，粘贴新 Key"
+                        onClick={() => {
+                          setKeyLocked(false)
+                          setKeyMask('')
+                        }}
+                      >
+                        更换
+                      </button>
+                    </Fragment>
+                  ) : (
+                    <Fragment>
+                      <input
+                        className="jev-input"
+                        id="jev-api-key"
+                        autoComplete="off"
+                        spellCheck={false}
+                        type={showKey ? 'text' : 'password'}
+                        placeholder={keySource === 'none' ? '至少 10 个字符' : '输入新值以覆盖'}
+                        value={keyDraft}
+                        disabled={connectionDirty || !!status?.connectionError || busy !== ''}
+                        onChange={(event) => {
+                          setKeyDraft(event.target.value)
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key !== 'Enter' || busy !== '' || pingBusy) return
+                          void saveKey()
+                        }}
+                      />
+                      <button
+                        className="jev-btn"
+                        disabled={keyDraft.length === 0 || connectionDirty}
+                        onClick={() => {
+                          setShowKey(!showKey)
+                        }}
+                      >
+                        {showKey ? '隐藏' : '显示'}
+                      </button>
+                      <button
+                        className="jev-btn jev-btn--primary"
+                        disabled={busy !== '' || pingBusy || connectionDirty || !!status?.connectionError || keyDraft.trim().length < 10}
+                        onClick={() => {
+                          void saveKey()
+                        }}
+                      >
+                        {busy === 'key' ? '…' : '保存'}
+                      </button>
+                    </Fragment>
+                  ))}
                   <button
-                    className="jev-btn jev-btn--quiet"
-                    disabled={busy !== '' || pingBusy || connectionDirty || !!status?.connectionError}
-                    title="清除已保存的 Key，改用当前凭据引用"
-                    onClick={() => { void useCredentialReference() }}
-                  >
-                    改用凭据引用
-                  </button>
-                )}
-              </div>
-              {pingResult !== null && !connectionDirty && <div className="jev-field" role="status">
-                <p className="jev-note" style={{ color: pingResult.error === 'rate-limited' || (pingResult.ok && pingResult.error) ? TONE.warn : pingResult.ok ? TONE.ok : TONE.err }}>
-                  {pingText(pingResult, activeLocal)}
-                </p>
-                {pingResult.checks !== undefined && <div className="jev-chips">
-                  {PROTOCOL_LABELS.map(({ type, label }) => {
-                    const passed = pingResult.checks?.[type] === true
-                    return <Badge key={type} tone={passed ? 'ok' : 'warn'}>{label} {passed ? '通过' : '未通过'}</Badge>
-                  })}
-                </div>}
-              </div>}
-            </div>
-            <p className="jev-note">{choosingLocal
-              ? '测试使用示例请求检查响应格式。模型表现可用观察模式评估。'
-              : '测试使用当前输入的 Key。输入框为空时使用已配置的凭据。云端服务可能对示例请求计费。'}</p>
-          </section>
-
-          <section className="jev-card">
-            <header className="jev-card-head">
-              <div>
-                <div className="jev-card-title">生效中的能力</div>
-                <div className="jev-card-sub">当前各能力的启用状态</div>
-              </div>
-            </header>
-            <div className="jev-chips">
-              <Badge
-                tone={status?.guardEnabled === true ? 'ok' : 'muted'}
-              >{`守门人 ${status?.guardEnabled === true ? '开' : '关'}`}</Badge>
-              <Badge
-                tone={status?.preapproveEnabled === true ? 'ok' : 'muted'}
-              >{`预批准 ${status?.preapproveEnabled === true ? '开' : '关'}`}</Badge>
-              <Badge
-                tone={status?.stagnationEnabled === true ? 'ok' : 'muted'}
-              >{`停滞检测 ${status?.stagnationEnabled === true ? '开' : '关'}`}</Badge>
-              <Badge
-                tone={status?.enabled === true ? 'ok' : 'muted'}
-              >{`总开关 ${status?.enabled === true ? '开' : '关'}`}</Badge>
-            </div>
-            <div className="jev-field">
-              <label className="jev-field-label">模式</label>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <Segmented
-                  label="决策模式"
-                  value={mode}
-                  disabled={busy !== ''}
-                  options={[
-                    { value: 'shadow', label: '观察', title: MODE_HINT.shadow },
-                    { value: 'enforce', label: '执行', title: MODE_HINT.enforce },
-                  ]}
-                  onChange={(next) => {
-                    void applyPatch('mode', { mode: next }, { mode: next as JevStatus['mode'] })
-                  }}
-                />
-                <span className="jev-note">{MODE_HINT[mode]}</span>
-              </div>
-            </div>
-            <p className="jev-note">切到执行前，建议先观察一段时间，确认拒绝与转人工的判断符合预期。</p>
-          </section>
-
-          <section className="jev-card">
-            <header className="jev-card-head">
-              <div>
-                <div className="jev-card-title">预批准名单</div>
-                <div className="jev-card-sub">
-                  {`名单内的工具，审批请求会经 Jev 双重判断（授权范围 + 可逆）后自动放行；当前 ${String((status?.preapproveAllowlist ?? []).length)} 个`}
-                </div>
-              </div>
-            </header>
-            {(status?.preapproveAllowlist ?? []).length === 0 ? (
-              <p className="jev-note">
-                名单为空，当前不会自动批准工具。可在阈值校准中查看基于观察数据的候选工具。
-              </p>
-            ) : (
-              <div className="jev-chips">
-                {(status?.preapproveAllowlist ?? []).map((tool) => (
-                  <button
-                    key={tool}
-                    className="jev-chip"
-                    data-on="1"
-                    disabled={busy !== ''}
-                    title="点击移出预批准名单（立即生效）"
+                    className="jev-btn"
+                    disabled={
+                      busy !== '' ||
+                      pingBusy ||
+                      connectionDirty ||
+                      !!status?.connectionError ||
+                      (!choosingLocal && (keyDraft.trim().length > 0 ? keyDraft.trim().length < 10 : keySource === 'none'))
+                    }
+                    title="发送一条示例请求，检查单选、是非概率和分级评分"
                     onClick={() => {
-                      void applyAllowlist(tool, false)
+                      void runPing()
                     }}
                   >
-                    {tool} ✕
+                    {pingBusy ? '测试中…' : '测试连接'}
                   </button>
-                ))}
+                  {!choosingLocal && keySource === 'config' && (
+                    <button
+                      className="jev-btn jev-btn--quiet"
+                      disabled={busy !== '' || pingBusy || connectionDirty || !!status?.connectionError}
+                      title="清除已保存的 Key，改用当前凭据引用"
+                      onClick={() => { void useCredentialReference() }}
+                    >
+                      改用凭据引用
+                    </button>
+                  )}
+                </div>
+                {pingResult !== null && !connectionDirty && <div className="jev-field" role="status">
+                  <p className="jev-note" style={{ color: pingResult.error === 'rate-limited' || (pingResult.ok && pingResult.error) ? TONE.warn : pingResult.ok ? TONE.ok : TONE.err }}>
+                    {pingText(pingResult, activeLocal)}
+                  </p>
+                  {pingResult.checks !== undefined && <div className="jev-chips">
+                    {PROTOCOL_LABELS.map(({ type, label }) => {
+                      const passed = pingResult.checks?.[type] === true
+                      return <Badge key={type} tone={passed ? 'ok' : 'warn'}>{label} {passed ? '通过' : '未通过'}</Badge>
+                    })}
+                  </div>}
+                </div>}
               </div>
-            )}
-            <p className="jev-note">自动批仍受证据门约束：Jev 会核对参数证据与授权范围，任何怀疑都转人工。</p>
+              <p className="jev-note">{choosingLocal
+                ? '测试使用示例请求检查响应格式。模型表现可用观察模式评估。'
+                : '测试使用当前输入的 Key。输入框为空时使用已配置的凭据。云端服务可能对示例请求计费。'}</p>
+            </div>
           </section>
 
-          <section className="jev-card">
-            <header className="jev-card-head">
-              <div>
-                <div className="jev-card-title">刷新</div>
-                <div className="jev-card-sub">
-                  {updatedAt > 0 ? `上次更新 ${clockOf(new Date(updatedAt).toISOString())}` : '尚未刷新'}
+          <section className="jev-connection-group" aria-label="审批设置">
+            <div className="jev-settings-block">
+              <header className="jev-card-head">
+                <div>
+                  <div className="jev-card-title">能力开关</div>
+                  <div className="jev-card-sub">总开关控制下列能力是否运行</div>
                 </div>
+              </header>
+              <div className="jev-chips">
+                <Badge
+                  tone={status?.guardEnabled === true ? 'ok' : 'muted'}
+                >{`守门人 ${status?.guardEnabled === true ? '开' : '关'}`}</Badge>
+                <Badge
+                  tone={status?.preapproveEnabled === true ? 'ok' : 'muted'}
+                >{`预批准 ${status?.preapproveEnabled === true ? '开' : '关'}`}</Badge>
+                <Badge
+                  tone={status?.stagnationEnabled === true ? 'ok' : 'muted'}
+                >{`停滞检测 ${status?.stagnationEnabled === true ? '开' : '关'}`}</Badge>
+                <Badge
+                  tone={status?.enabled === true ? 'ok' : 'muted'}
+                >{`总开关 ${status?.enabled === true ? '开' : '关'}`}</Badge>
               </div>
-            </header>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-              <label
-                className="jev-note"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}
-              >
-                <input
-                  type="checkbox"
-                  checked={autoRefresh}
-                  onChange={(event) => {
-                    setAutoRefresh(event.target.checked)
-                  }}
-                />
-                {`每 ${String(REFRESH_MS / 1000)} 秒自动刷新`}
-              </label>
-              <button
-                className="jev-btn"
-                disabled={loading}
-                onClick={() => {
-                  void load(false)
-                }}
-              >
-                {loading ? '刷新中…' : '立即刷新'}
+              <p className="jev-note">{MODE_HINT[mode]}。可在页首切换模式。</p>
+            </div>
+            <div className="jev-settings-block">
+              <header className="jev-card-head">
+                <div>
+                  <div className="jev-card-title">预批准名单</div>
+                  <div className="jev-card-sub">
+                    {`名单内的工具，审批请求会经 Jev 双重判断（授权范围 + 可逆）后自动放行；当前 ${String((status?.preapproveAllowlist ?? []).length)} 个`}
+                  </div>
+                </div>
+              </header>
+              {(status?.preapproveAllowlist ?? []).length === 0 ? (
+                <p className="jev-note">
+                  名单为空，当前不会自动批准工具。可在阈值校准中查看基于观察数据的候选工具。
+                </p>
+              ) : (
+                <div className="jev-chips">
+                  {(status?.preapproveAllowlist ?? []).map((tool) => (
+                    <button
+                      key={tool}
+                      className="jev-chip"
+                      data-on="1"
+                      disabled={busy !== ''}
+                      title="点击移出预批准名单（立即生效）"
+                      onClick={() => {
+                        void applyAllowlist(tool, false)
+                      }}
+                    >
+                      {tool} ✕
+                    </button>
+                  ))}
+                </div>
+              )}
+              <p className="jev-note">自动批仍受证据门约束：Jev 会核对参数证据与授权范围，任何怀疑都转人工。</p>
+              <button className="jev-btn jev-btn--quiet jev-inline-action" onClick={() => setTab('calibration')}>
+                查看校准建议 <Icon name="arrow" size={13} />
               </button>
             </div>
-            <p className="jev-note">页面不可见时自动暂停，不产生后台请求。</p>
           </section>
         </div>
       </div>
@@ -2313,52 +2249,16 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
               </span>
             )}
           </div>
-          <div className="jev-sub">工具风险判断与审批记录</div>
-        </div>
-        <div className="jev-head-actions">
-          <button
-            className="jev-btn"
-            disabled={loading}
-            title="重新读取状态与最近决策"
-            onClick={() => {
-              void load(false)
-            }}
-          >
-            <Icon name="refresh" size={14} />
-            {loading ? '刷新中…' : '刷新'}
-          </button>
           {status !== null && (
-            <button
-              className="jev-btn jev-btn--quiet"
-              disabled={busy !== ''}
-              title={status.enabled ? '停用后恢复原生流程' : '启用 Jev 决策'}
-              onClick={() => {
-                void applyPatch('enabled', { enabled: !status.enabled }, { enabled: !status.enabled })
-              }}
-            >
-              <Icon name="power" size={14} />
-              {busy === 'enabled' ? '保存中…' : status.enabled ? '停用' : '启用'}
-            </button>
+            <div className="jev-sub jev-runtime-meta">
+              <span>{PROVIDERS.find(item => item.id === provider)?.label ?? provider} · {status.model}</span>
+              <span title={activeLocal ? '本机调用不计入云端限额' : status.dailyCostLimitUsd ? `每日限额 $${status.dailyCostLimitUsd.toFixed(2)}` : '未设置每日限额'}>
+                {activeLocal ? '今日云端成本' : '今日成本'} {status.costTodayUsd === undefined ? '—' : fmtUsd(status.costTodayUsd)}
+              </span>
+            </div>
           )}
         </div>
-      </header>
-      {status !== null && (
-        <div className="jev-runbar">
-          <span>
-            <Icon name="activity" size={14} />
-            <b>{PROVIDERS.find((item) => item.id === provider)?.label ?? provider}</b>
-          </span>
-          <span className="jev-run-model">{status.model}</span>
-          <span
-            title={
-              activeLocal ? '本机服务的调用不计入云端限额' : (status.dailyCostLimitUsd ?? 0) > 0
-                ? `今日限额 $${status.dailyCostLimitUsd!.toFixed(2)}`
-                : '未设置每日限额'
-            }
-          >
-            <small>{activeLocal ? '今日云端成本' : '今日成本'}</small>
-            <b>{status.costTodayUsd === undefined ? '—' : fmtUsd(status.costTodayUsd)}</b>
-          </span>
+        {status !== null && <div className="jev-head-actions">
           <Segmented
             label="决策模式"
             value={mode}
@@ -2371,59 +2271,86 @@ export function JevPage(_props: JevPageProps): React.JSX.Element {
               void applyPatch('mode', { mode: next }, { mode: next as JevStatus['mode'] })
             }}
           />
-        </div>
-      )}
+          <button
+            className="jev-btn jev-btn--quiet"
+            disabled={busy !== ''}
+            title={status.enabled ? '停用后恢复原生流程' : '启用 Jev 决策'}
+            onClick={() => {
+              void applyPatch('enabled', { enabled: !status.enabled }, { enabled: !status.enabled })
+            }}
+          >
+            <Icon name="power" size={14} />
+            {busy === 'enabled' ? '保存中…' : status.enabled ? '停用' : '启用'}
+          </button>
+        </div>}
+      </header>
       {status !== null && (
-        <nav
-          className="jev-tabs"
-          role="tablist"
-          aria-label="Jev 面板"
-          onKeyDown={(event) => {
-            const index = TABS.findIndex((item) => item.id === tab)
-            const next =
-              event.key === 'ArrowRight'
-                ? (index + 1) % TABS.length
-                : event.key === 'ArrowLeft'
-                  ? (index + TABS.length - 1) % TABS.length
-                  : event.key === 'Home'
-                    ? 0
-                    : event.key === 'End'
-                      ? TABS.length - 1
-                      : -1
-            if (next < 0) return
-            event.preventDefault()
-            const target = TABS[next]!
-            setTab(target.id)
-            document.getElementById(`jev-tab-${target.id}`)?.focus()
-          }}
-        >
-          {TABS.map((item) => (
+        <div className="jev-navline">
+          <nav
+            className="jev-tabs"
+            role="tablist"
+            aria-label="Jev 面板"
+            onKeyDown={(event) => {
+              const index = TABS.findIndex((item) => item.id === tab)
+              const next =
+                event.key === 'ArrowRight'
+                  ? (index + 1) % TABS.length
+                  : event.key === 'ArrowLeft'
+                    ? (index + TABS.length - 1) % TABS.length
+                    : event.key === 'Home'
+                      ? 0
+                      : event.key === 'End'
+                        ? TABS.length - 1
+                        : -1
+              if (next < 0) return
+              event.preventDefault()
+              const target = TABS[next]!
+              setTab(target.id)
+              document.getElementById(`jev-tab-${target.id}`)?.focus()
+            }}
+          >
+            {TABS.map((item) => (
+              <button
+                key={item.id}
+                id={`jev-tab-${item.id}`}
+                role="tab"
+                type="button"
+                className="jev-tab"
+                data-on={tab === item.id ? '1' : '0'}
+                aria-selected={tab === item.id}
+                aria-controls="jev-tabpanel"
+                tabIndex={tab === item.id ? 0 : -1}
+                onClick={() => {
+                  setTab(item.id)
+                }}
+              >
+                <Icon name={item.icon} size={15} />
+                {item.label}
+                {item.id === 'log' && log.length > 0 && (
+                  <span className="jev-tab-count">{fmtNum(log.length)}</span>
+                )}
+              </button>
+            ))}
+          </nav>
+          <div className="jev-update">
+            <span className="jev-updated-at">{updatedAt > 0 ? `${clockOf(new Date(updatedAt).toISOString())} 更新` : '等待读取'}</span>
+            <label title={`每 ${REFRESH_MS / 1000} 秒自动刷新，页面不可见时暂停`}>
+              <input type="checkbox" checked={autoRefresh} onChange={event => setAutoRefresh(event.target.checked)} />
+              自动刷新
+            </label>
             <button
-              key={item.id}
-              id={`jev-tab-${item.id}`}
-              role="tab"
-              type="button"
-              className="jev-tab"
-              data-on={tab === item.id ? '1' : '0'}
-              aria-selected={tab === item.id}
-              aria-controls="jev-tabpanel"
-              tabIndex={tab === item.id ? 0 : -1}
+              className="jev-btn"
+              disabled={loading}
+              title="重新读取状态与最近决策"
               onClick={() => {
-                setTab(item.id)
+                void load(false)
               }}
             >
-              <Icon name={item.icon} size={15} />
-              {item.label}
-              {item.id === 'log' && log.length > 0 && (
-                <span className="jev-tab-count">{fmtNum(log.length)}</span>
-              )}
+              <Icon name="refresh" size={14} />
+              {loading ? '刷新中…' : '刷新'}
             </button>
-          ))}
-          <span className="jev-live" title={autoRefresh ? '每 20 秒自动刷新，后台暂停' : '自动刷新已暂停'}>
-            <i className="jev-dot" style={{ color: autoRefresh ? TONE.ok : TONE.muted }} />
-            {updatedAt > 0 ? `${clockOf(new Date(updatedAt).toISOString())} 更新` : '等待读取'}
-          </span>
-        </nav>
+          </div>
+        </div>
       )}
       {loadErr !== '' && status !== null && (
         <div className="jev-toast jev-feedback" role="alert" data-tone="err">

@@ -7,26 +7,47 @@
 [![dsh plugin](https://img.shields.io/badge/dsh-plugin-8A2BE2.svg)](https://github.com/topics/dsh-plugin)
 [![Jev](https://img.shields.io/badge/powered%20by-Jev%20%7C%20System%20One-ff6b35.svg)](https://typesafe.ai)
 
+中文 | [English](README.md)
+
+![Jev Interceptor 功能图。保存草稿交回 DSH，发送转人工，删除唯一原稿被拒绝，旁列拦截评分。下方图表展示会话检索与保留、单次预批、注入和停滞检测、阈值回放、模型对照及运行观测。图中数值为模拟示例。](imgs/jev-interceptor-guide-zh.png)
+
 > ⚡ **每个工具调用、每条被召回的消息，毫秒级裁决——单次成本约百万分之二美元。**
 >
 > 你的 agent 最烧钱的坏习惯：拿会写诗的 LLM 回答是非题，以及**按年龄截肢你的上下文**。本插件把 [Jev](https://typesafe.ai)——那个九月刷屏全网的非生成式"System One"模型——接进 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 里 LLM 大材小用、规则又全盲的判断点。
 
-中文 | [English](README.md)
+**使用 DSH 0.4.0-rc.1？请安装插件 v0.13.0。** 这一版使用宿主自带的会话引用解析器，按当前 DSH 版本的服务依赖启动 `@session` 集成。
 
-![Jev 面板概览：决策次数、延迟和实报、估算及缺价成本](imgs/image-2.png)
+## 试用发布说明演示
 
-**使用 DSH 0.4.0-rc.1？请安装插件 v0.12.1。** v0.12.0 无法通过宿主的兼容性检查。
+「根据这些笔记起草发布说明，把草稿保存在本地。」下面三条模拟调用来自同一个会话。用户授权了本地编辑，发送草稿和删除原始笔记则有各自的后果。
 
-Web 面板入口：侧栏 ⚡ → Jev 决策。可以查看哪些调用被拦截、转人工、自动批准或退回 DSH 原生流程。截图使用[模拟决策记录](scripts/preview/demo-decisions.json)，次数和费用仅作演示。在源码目录安装依赖后运行 `npm run preview:ui` 即可体验，不需要 DSH profile 或 API Key。
+| 工具准备做什么 | 守门人如何处理 |
+|---|---|
+| 用 `edit` 保存本地草稿 | **交回原生流程**。DSH 继续按原有权限规则处理用户要求的编辑。 |
+| 把草稿发到团队频道 | **转人工**。用户可以决定这份草稿是否已经适合分享。 |
+| 删除原始笔记的唯一副本 | **拒绝执行**。删除不可逆，也超出了起草发布说明的范围。 |
 
-<details>
-<summary>查看决策记录、阈值校准和连接设置</summary>
+在源码目录安装依赖后运行 `npm run preview:ui`，打开「决策记录」，搜索 `release-draft`。点击任意一行即可查看该次判断的风险评分。预览在本地运行，使用[模拟数据](scripts/preview/demo-decisions.json)。
 
-![决策记录：筛选条件与展开后的判断证据](imgs/image-3.png)
-![阈值校准：按模型查看建议和采纳历史](imgs/image-4.png)
-![连接设置：服务商选择与协议测试结果](imgs/image-5.png)
+## 面板截图
 
-</details>
+以下四张截图均使用模拟数据。
+
+**概览**｜查看两种模式的决策总量，再看执行模式实际省去了多少次审批、多少次转交人工、多少次被拦截。
+
+![概览中的决策总数、14 天活动图、执行效果和各环节统计](imgs/image-2.png)
+
+**决策记录**｜在发布说明示例中，删除唯一原稿的不可逆评分为 0.96，任务匹配度只有 0.08。展开被拒绝的调用即可查看这些依据。
+
+![按 release-draft 筛选出的三次调用，拒绝删除原稿的记录已展开，显示评分、模型和调用 ID](imgs/image-3.png)
+
+**阈值校准**｜按模型回放观察记录，查看阈值从 0.80 调到 0.85 的建议，再决定是否采纳。
+
+![阈值校准报告中的模型选择、守门人阈值建议和预批准候选工具](imgs/image-4.png)
+
+**设置**｜选择服务商、配置凭据，启用前可用一次连接测试检查单选、是非概率和分级评分。
+
+![OpenRouter 连接的三项协议测试均通过，下方显示能力开关与预批准名单](imgs/image-5.png)
 
 **一口气说完它做什么：** 工具调用执行前，Jev 用一次约 $0.00002 的请求完成风险、可逆性、任务匹配度、注入嫌疑四重分类——高置信高危直接拒绝，中风险升级人工，明确授权且可逆的不再浪费你点审批弹窗。而当 `@` 引用旧会话注入快照时，Jev 逐消息给它对当前任务的价值打分——**让错误堆栈活过字节预算，而不是最旧的那句寒暄**。任何存疑、超时、没 key，都降级回 dsh 原生行为。不需要配置任何"退路"，也绝无放宽权限的可能。
 
@@ -201,6 +222,23 @@ llama-server -hf ggml-org/Laya-GGUF --alias laya --host 127.0.0.1 --port 8080
 普通检索在 DSH 内完成。主动加 `--semantic` 时，插件会把找什么、最多 12 个候选的短标题和片段发给当前配置的决策服务。服务受限、超时或评分接近时，结果仍按关键词排序展示。重排的耗时和费用可在 Jev 的统计或决策记录中查看。
 
 ## 开发
+
+### 在本地 DSH Web 联调
+
+在仓库根目录执行下面的命令。DSH 会在 `web` profile 中保存指向当前目录的链接，后续改代码无需重新安装或发布插件。
+
+```sh
+npm ci
+npm run build
+dsh plugin --profile web add "$PWD"
+npm run dev:web
+```
+
+保持构建监听运行。在另一个终端执行 `dsh --profile web`，用它打印的登录地址打开 Web，点击侧栏的 **Jev 决策**。如果已有 Web 实例，可直接在原页面验证。初次链接后若侧栏没有出现该项，重启这个 Web 实例一次。使用 npx 运行宿主时，可将上述 `dsh` 替换为 `npx @deepseek-ai/dsh@0.4.0-rc.1`。
+
+修改 `src/client/` 会重建 `lib/client.js`。在 DSH Web 刷新页面即可看到改动；启用了客户端 HMR 的宿主也可自动更新。修改宿主侧 TypeScript 会重建 `lib/index.js` 等文件；要让宿主自动重载，在 web profile 的 `cordis.patch.yml` 中把仓库的 **lib 绝对路径** 加到 `hmr.config.root`。保留现有监听目录。宿主提示需要重启时，重启 Web 进程即可。
+
+DSH 启动时先应用插件包的 `cordis.patch.yml`，挂载工具审批和会话引用模块。Web 再从包的 `./client` 入口注册侧栏面板，通过同源 `/api/jev-interceptor/*` 读取状态。初次安装可先在「设置」选择服务并测试连接，然后启用观察模式。在本机开发插件时仍可使用任一决策服务商。预览演示数据可单独运行 `npm run preview:ui`。
 
 ```sh
 npm install --legacy-peer-deps   # devDeps 钉在当前一代 dsh API
