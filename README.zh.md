@@ -15,7 +15,7 @@
 >
 > 你的 agent 最烧钱的坏习惯：拿会写诗的 LLM 回答是非题，以及**按年龄截肢你的上下文**。本插件把 [Jev](https://typesafe.ai)——那个九月刷屏全网的非生成式"System One"模型——接进 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 里 LLM 大材小用、规则又全盲的判断点。
 
-**使用 DSH 0.4.0-rc.1？请安装插件 v0.13.0。** 这一版使用宿主自带的会话引用解析器，按当前 DSH 版本的服务依赖启动 `@session` 集成。
+**使用 DSH 0.4.0-rc.1？请安装插件 v0.13.1。** 这一版使用宿主自带的会话引用解析器，按当前 DSH 版本的服务依赖启动 `@session` 集成。共享依赖由 DSH 提供，在 0.2.2-rc.3 和 0.3.0-rc.4 上也会使用各自的版本。
 
 ## 试用发布说明演示
 

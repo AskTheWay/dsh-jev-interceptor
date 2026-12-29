@@ -15,7 +15,7 @@ English | [中文](README.zh.md)
 >
 > Your agent's most expensive habits: asking a poetry-writing LLM yes/no questions, and amputating your context by *age*. This plugin wires [Jev](https://typesafe.ai) — the non-generative "System One" model that broke everyone's feed — into the decision points of [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) where an LLM is overkill and rules are blind.
 
-**Using DSH 0.4.0-rc.1? Install v0.13.0.** This release uses the host's session-reference resolver so the `@session` integration starts with the services required by your DSH version.
+**Using DSH 0.4.0-rc.1? Install v0.13.1.** This release uses the host's session-reference resolver so the `@session` integration starts with the services required by your DSH version. The plugin leaves installation of these shared packages to DSH, including on 0.2.2-rc.3 and 0.3.0-rc.4.
 
 ## Try the release-notes demo
 
